@@ -33,5 +33,5 @@ To use them:
 2. Import one or more of the files in the QMC (**Apps** › **Import**).
 3. Open the app from the hub and go to sheet 1. The welcome tour starts by itself.
 
-The [demo app tutorial](../DEMO-APP-TUTORIAL.md) walks through how every tour in the EN and SE apps is
-built.
+The [demo app tutorial](../DEMO-APP-TUTORIAL.md) walks through how every tour in
+`Onboard.qs demo (EN)` and `Onboard.qs demo (SE)` is built.
