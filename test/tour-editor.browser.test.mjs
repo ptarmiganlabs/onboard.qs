@@ -35,7 +35,7 @@ before(async () => {
     const { outputFiles } = await esbuild.build({
         stdin: {
             contents: [
-                `export { openTourEditor } from ${JSON.stringify(editorPath)};`,
+                `export { openTourEditor, saveToModel } from ${JSON.stringify(editorPath)};`,
                 `export { wrapExpressions } from ${JSON.stringify(path.join(root, 'src', 'util', 'expressions.js'))};`,
             ].join('\n'),
             resolveDir: root,
@@ -203,54 +203,62 @@ test('the choice is kept when switching tours, and Save stores it', async (t) =>
  * properties have no tours, and its effective properties have the master's.
  *
  * @param {'layout'|'properties'} linkIn - Where the link to the master shows.
+ * @param {boolean} [formulasFail] - Whether reading the effective properties fails.
  * @returns {Promise<void>} Resolves once the editor is open.
  */
-async function openLinkedEditor(linkIn) {
+async function openLinkedEditor(linkIn, formulasFail = false) {
     page = await browser.newPage();
     await page.setContent('<!DOCTYPE html><html><body></body></html>');
     await page.addScriptTag({ content: bundle });
-    await page.evaluate(async (linkIn) => {
-        window.saved = [];
-        const master = [
-            {
-                tourId: 'news',
-                tourName: 'News',
-                showCondition: '=Count({1} Version) > 0',
-                tourVersion: '=Max({1} ReleaseSeq)',
-                steps: [{ selectorType: 'none', popoverTitle: "='Version ' & Max(Version)" }],
-            },
-        ];
-        const stored = JSON.parse(JSON.stringify(master));
-        window.onboardEditor.wrapExpressions(stored);
-        const evaluated = [
-            {
-                tourId: 'news',
-                tourName: 'News',
-                showCondition: '-1',
-                tourVersion: 7,
-                steps: [{ selectorType: 'none', popoverTitle: 'Version 7' }],
-            },
-        ];
-        const link = { qExtendsId: 'master1' };
-        const model = {
-            getProperties: async () => ({
-                qInfo: { qId: 'copy1', qType: 'onboard-qs' },
-                ...(linkIn === 'properties' ? link : {}),
-            }),
-            getEffectiveProperties: async () => ({ tours: JSON.parse(JSON.stringify(stored)) }),
-            setProperties: async (props) => window.saved.push(props),
-        };
-        await window.onboardEditor.openTourEditor({
-            layout: {
-                qInfo: { qId: 'copy1' },
-                ...(linkIn === 'layout' ? link : {}),
-                tours: evaluated,
-            },
-            model,
-            app: {},
-            sheetObjects: [],
-        });
-    }, linkIn);
+    await page.evaluate(
+        async (linkIn, formulasFail) => {
+            window.saved = [];
+            const master = [
+                {
+                    tourId: 'news',
+                    tourName: 'News',
+                    showCondition: '=Count({1} Version) > 0',
+                    tourVersion: '=Max({1} ReleaseSeq)',
+                    steps: [{ selectorType: 'none', popoverTitle: "='Version ' & Max(Version)" }],
+                },
+            ];
+            const stored = JSON.parse(JSON.stringify(master));
+            window.onboardEditor.wrapExpressions(stored);
+            const evaluated = [
+                {
+                    tourId: 'news',
+                    tourName: 'News',
+                    showCondition: '-1',
+                    tourVersion: 7,
+                    steps: [{ selectorType: 'none', popoverTitle: 'Version 7' }],
+                },
+            ];
+            const link = { qExtendsId: 'master1' };
+            const model = {
+                getProperties: async () => ({
+                    qInfo: { qId: 'copy1', qType: 'onboard-qs' },
+                    ...(linkIn === 'properties' ? link : {}),
+                }),
+                getEffectiveProperties: async () => {
+                    if (formulasFail) throw new Error('Engine session closed');
+                    return { tours: JSON.parse(JSON.stringify(stored)) };
+                },
+                setProperties: async (props) => window.saved.push(props),
+            };
+            await window.onboardEditor.openTourEditor({
+                layout: {
+                    qInfo: { qId: 'copy1' },
+                    ...(linkIn === 'layout' ? link : {}),
+                    tours: evaluated,
+                },
+                model,
+                app: {},
+                sheetObjects: [],
+            });
+        },
+        linkIn,
+        formulasFail
+    );
 }
 
 /**
@@ -307,10 +315,30 @@ for (const linkIn of ['layout', 'properties']) {
             });
             assert.equal(step.title, "='Version ' & Max(Version)");
             assert.equal(step.locked, true);
-            assert.deepEqual(
-                step.enabled.map((c) => c.includes('onboard-qs-editor__preview-step')),
-                [true]
+            // Only Preview step and the description's Write and Preview tabs
+            assert.ok(
+                step.enabled.some((c) => c.includes('onboard-qs-editor__preview-step')),
+                step.enabled.join(' | ')
             );
+            assert.ok(
+                step.enabled.every(
+                    (c) =>
+                        c.includes('onboard-qs-editor__preview-step') ||
+                        c.includes('oqs-md-tabbed-tab')
+                ),
+                step.enabled.join(' | ')
+            );
+
+            // The description's Preview tab switches to the rendered view
+            const previewTab = await page.evaluate(() => {
+                const tab = [...document.querySelectorAll('.oqs-md-tabbed-tab')].find(
+                    (b) => b.textContent === 'Preview'
+                );
+                if (!tab) return 'no tab';
+                tab.click();
+                return tab.classList.contains('oqs-md-tabbed-tab--active');
+            });
+            assert.equal(previewTab, true);
 
             // Close, with nothing to discard and nothing saved
             await page.click('.onboard-qs-editor__cancel');
@@ -324,3 +352,50 @@ for (const linkIn of ['layout', 'properties']) {
         }
     });
 }
+
+test("a linked copy whose formulas can't be read says so, and offers no Export (#375)", async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openLinkedEditor('layout', true);
+    try {
+        const shown = await page.evaluate(() => ({
+            notice: document.querySelector('.onboard-qs-editor__linked-notice').textContent,
+            header: [...document.querySelectorAll('.onboard-qs-editor__header-actions button')].map(
+                (b) => b.textContent.trim()
+            ),
+        }));
+        assert.match(shown.notice, /couldn't be read/);
+        assert.deepEqual(shown.header, ['Close']);
+    } finally {
+        await page.close();
+    }
+});
+
+test('Save refuses a linked copy, whether the link is in its layout, its properties or the editor (#375)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    page = await browser.newPage();
+    await page.setContent('<!DOCTYPE html><html><body></body></html>');
+    await page.addScriptTag({ content: bundle });
+    try {
+        const saved = await page.evaluate(async () => {
+            const tours = [{ tourId: 'news', tourName: 'News', steps: [] }];
+            const run = async ({ layout = {}, props = {}, readOnly = false }) => {
+                const writes = [];
+                const model = {
+                    getProperties: async () => ({ ...props }),
+                    setProperties: async (p) => writes.push(p),
+                };
+                await window.onboardEditor.saveToModel(model, layout, tours, readOnly);
+                return writes.length;
+            };
+            return {
+                layout: await run({ layout: { qExtendsId: 'm1' } }),
+                properties: await run({ props: { qExtendsId: 'm1' } }),
+                editor: await run({ readOnly: true }),
+                plain: await run({}),
+            };
+        });
+        assert.deepEqual(saved, { layout: 0, properties: 0, editor: 0, plain: 1 });
+    } finally {
+        await page.close();
+    }
+});
