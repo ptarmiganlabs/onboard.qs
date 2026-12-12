@@ -1,5 +1,66 @@
 # Changelog
 
+## [1.11.0](https://github.com/ptarmiganlabs/onboard.qs/compare/onboard-qs-v1.10.2...onboard-qs-v1.11.0) (2026-12-12)
+
+
+### Features
+
+* leave out Previous on a tour with only one step to show ([e57a808](https://github.com/ptarmiganlabs/onboard.qs/commit/e57a8081d6db584b9080e19ce6a26788960d970a)), closes [#376](https://github.com/ptarmiganlabs/onboard.qs/issues/376)
+* remember "seen" for the whole app, not only the sheet ([fa8a2d8](https://github.com/ptarmiganlabs/onboard.qs/commit/fa8a2d81e35dc19df3255361d086749372507e56)), closes [#374](https://github.com/ptarmiganlabs/onboard.qs/issues/374)
+* start new tours and objects with button texts in the Sense UI language ([499df0d](https://github.com/ptarmiganlabs/onboard.qs/commit/499df0d533695d451499c9e84d95735db2a22bfc))
+
+
+### Bug Fixes
+
+* give a tour duplicated in the property panel an id of its own ([a27287a](https://github.com/ptarmiganlabs/onboard.qs/commit/a27287a781cb577910e6ac2a44ec3bd3ef42b952)), closes [#387](https://github.com/ptarmiganlabs/onboard.qs/issues/387)
+* give each object's tour dialogs that object's own theme ([bb71d5d](https://github.com/ptarmiganlabs/onboard.qs/commit/bb71d5dd72baa66633bb3448e7776ecdfb9a21b5)), closes [#319](https://github.com/ptarmiganlabs/onboard.qs/issues/319)
+* give each tour its id once by its cId, after review ([d3011ae](https://github.com/ptarmiganlabs/onboard.qs/commit/d3011ae4cc02c5b00bc96f43629d10ee8f957c9e))
+* keep &lt;, &gt; and & as written in imported tour names and texts ([d07b35e](https://github.com/ptarmiganlabs/onboard.qs/commit/d07b35e504207654afdb8e61a8005d7f532c3922)), closes [#321](https://github.com/ptarmiganlabs/onboard.qs/issues/321)
+* keep formulas when tours added in the property panel get their ids ([1708eef](https://github.com/ptarmiganlabs/onboard.qs/commit/1708eefa8df3d2ea4c7582e799eeee715c7c16bb)), closes [#385](https://github.com/ptarmiganlabs/onboard.qs/issues/385)
+* keep the texts' language when a galaxy has none, after review ([da50964](https://github.com/ptarmiganlabs/onboard.qs/commit/da50964d88976a3c88c51c61db9580cd30bdc88c))
+* keep the tour editor open when Save doesn't save ([200b189](https://github.com/ptarmiganlabs/onboard.qs/commit/200b1896671c9f3c452420f43230b3ef76de3515))
+* keep theme classes distinct and say when a tour has no object ([3b4264b](https://github.com/ptarmiganlabs/onboard.qs/commit/3b4264bae6aaccd56b76f53cf3925093f2113043))
+* let Replace Matching find tours imported before the [#321](https://github.com/ptarmiganlabs/onboard.qs/issues/321) fix ([120dcb0](https://github.com/ptarmiganlabs/onboard.qs/commit/120dcb00a1b73ef3535ce387c675bedea21f5e03))
+* patch in only the tour ids, once, and only in edit mode, after review ([27612b7](https://github.com/ptarmiganlabs/onboard.qs/commit/27612b7e8b1298ae4d7ffcdd6ac459105bdf419d))
+* show "Remember 'seen' for" in both editors under the same rule ([3eb634e](https://github.com/ptarmiganlabs/onboard.qs/commit/3eb634e15f1d86ea015283c24109255298ee68d2))
+* show a linked master item's tours read-only in the tour editor ([a94d2e4](https://github.com/ptarmiganlabs/onboard.qs/commit/a94d2e46eff42223f68434d7781c9542ede9effc)), closes [#375](https://github.com/ptarmiganlabs/onboard.qs/issues/375)
+* tighten the linked-copy editor after review ([f9ee49e](https://github.com/ptarmiganlabs/onboard.qs/commit/f9ee49e7fa6fcb3b7dd45f5cf23bc6d8676a6862))
+
+
+### Miscellaneous
+
+* check the whole extension before zipping, and leave no partial zip ([b7918ac](https://github.com/ptarmiganlabs/onboard.qs/commit/b7918ac34f95ae957d1472a4fe7ee46abfa1bb5d))
+* **ci:** remove the Copilot coding agent setup workflow ([d425232](https://github.com/ptarmiganlabs/onboard.qs/commit/d425232a75d4026acb7258145ef3d5a1e69ab01e))
+* **deps-dev:** bump cross-spawn from 7.0.6 to 7.1.2 ([6b646a1](https://github.com/ptarmiganlabs/onboard.qs/commit/6b646a1a9c151ded63a81ee0505a6a7d9ac20b7e))
+* **deps-dev:** bump eslint from 10.4.1 to 10.16.0 ([9495117](https://github.com/ptarmiganlabs/onboard.qs/commit/9495117b42cce86f33c264a45532e700d0523b31))
+* **deps-dev:** bump globals from 17.6.0 to 17.14.0 ([6f6ea56](https://github.com/ptarmiganlabs/onboard.qs/commit/6f6ea5684cc36152b04ba1039dea28f640c01551))
+* **deps-dev:** bump terser from 5.51.2 to 5.51.4 ([67894f7](https://github.com/ptarmiganlabs/onboard.qs/commit/67894f70338eaeb4490477793e29dc21abf79f22))
+* **deps:** bump dompurify from 3.4.17 to 3.5.1 ([c3e9ba2](https://github.com/ptarmiganlabs/onboard.qs/commit/c3e9ba2f3f7723ae3541c94c2fa3dfb075eea9bd))
+* **deps:** bump github/codeql-action/analyze from 4.39.1 to 4.39.2 ([3cabf3e](https://github.com/ptarmiganlabs/onboard.qs/commit/3cabf3e100f454a7fb97b059055b3b44726e816b))
+* **deps:** bump github/codeql-action/autobuild from 4.39.1 to 4.39.2 ([cc2fbea](https://github.com/ptarmiganlabs/onboard.qs/commit/cc2fbea68a3c877f8f46d6a847ac3e6312a85e3b))
+* **deps:** bump github/codeql-action/init from 4.39.1 to 4.39.2 ([652e568](https://github.com/ptarmiganlabs/onboard.qs/commit/652e5680cdeb1b31dda8e201c645986737bf0371))
+* **deps:** bump github/codeql-action/upload-sarif ([91fa2d1](https://github.com/ptarmiganlabs/onboard.qs/commit/91fa2d1d897047b25acddc93b4d97d1f73681ec3))
+* **deps:** bump glob, @cyclonedx/cyclonedx-npm, [@nebula](https://github.com/nebula).js/cli-build, [@nebula](https://github.com/nebula).js/cli-sense and [@nebula](https://github.com/nebula).js/cli-serve ([bdfccf9](https://github.com/ptarmiganlabs/onboard.qs/commit/bdfccf944a8993c02f1d2993e45973a06fafd603))
+* **deps:** keep the SBOM step working on cyclonedx-npm 7, and lift minimatch under archiver ([1472219](https://github.com/ptarmiganlabs/onboard.qs/commit/14722190af2b7689724c8be9c5e498d4eb1d8257))
+* fail the zip step when it cannot make a whole zip ([5daac57](https://github.com/ptarmiganlabs/onboard.qs/commit/5daac578bf25b2ec6a32418bad16badf1a1adbf8))
+* hold the secret scan in place ([1d18303](https://github.com/ptarmiganlabs/onboard.qs/commit/1d183037989dd342c419c1f65a8c04a6e2f63c74))
+* let Rollup replace the build tokens, through the option nebula reads ([aca5ad2](https://github.com/ptarmiganlabs/onboard.qs/commit/aca5ad21023b2eabed5d4b50b4b4969eabcf9e29))
+* name each token a broken replacement leaves ([e74152d](https://github.com/ptarmiganlabs/onboard.qs/commit/e74152dd26b5044072940182620d33a35ba954e2))
+* scan staged changes with gitleaks git, and fetch no package from the hook ([d6e2040](https://github.com/ptarmiganlabs/onboard.qs/commit/d6e2040a2570c512b522f0cab58376ee0ff99731))
+
+
+### Documentation
+
+* add sponsor section to README ([13617bf](https://github.com/ptarmiganlabs/onboard.qs/commit/13617bf14ccf7566092b4953250f61c7e893115b))
+* add the Swedish coffee demo app ([567fbd5](https://github.com/ptarmiganlabs/onboard.qs/commit/567fbd596208b32bb592ede76607b9182c0a7da3))
+* **build:** say the debug code stayed in production bundles until now ([8cf562d](https://github.com/ptarmiganlabs/onboard.qs/commit/8cf562de3583d1397259ab224b626781f6391dee))
+* **demo-app:** re-export both coffee apps with 3:2 sheet thumbnails ([e60f847](https://github.com/ptarmiganlabs/onboard.qs/commit/e60f847af3aae062d59f79c8d31be67652b2b9a3))
+* **demo-app:** refresh the coffee app export ([8c94bab](https://github.com/ptarmiganlabs/onboard.qs/commit/8c94bab3ad75fd92627cb08f4ab54a383fcd1dde))
+* **demo-app:** refresh the EN and SE app exports ([a74758a](https://github.com/ptarmiganlabs/onboard.qs/commit/a74758aa151d692742a2c2b16b093a0f2902e4bc))
+* name the two apps the demo tutorial covers ([0a25813](https://github.com/ptarmiganlabs/onboard.qs/commit/0a25813045ed5fc32bfe6dce05a150252e1bb5d6))
+* show the README picture right under the header ([519fd5d](https://github.com/ptarmiganlabs/onboard.qs/commit/519fd5d437092638f0be7923ad4be28f120422fc))
+* the website's tagline on the social, og and square cards ([5ac3d7b](https://github.com/ptarmiganlabs/onboard.qs/commit/5ac3d7b5c577fa849b2abcb18800087a1946f069))
+
 ## [1.10.2](https://github.com/ptarmiganlabs/onboard.qs/compare/onboard-qs-v1.10.1...onboard-qs-v1.10.2) (2026-11-06)
 
 
