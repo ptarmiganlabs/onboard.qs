@@ -160,6 +160,12 @@ flowchart LR
 
 Only objects with **Show toolbar button** on take part. The button's text and colours come from the first object in the list.
 
+### Copied objects
+
+An Onboard.qs object pasted with **Copy** and **Paste**, or copied with its sheet by **Duplicate**, gets new tour IDs the first time it is shown in edit mode, while the object it was copied from is still in the app. Its tours are then separate from the original's: the toolbar lists both, each starts by itself, and each has its own "seen" flag. One **Undo** takes the new IDs back off. The object copied from must have been shown in edit mode with version 1.11.0 or later before it was copied: that is when it records its own ID. The first such visit saves that record once, as a change of its own, so the first **Undo** after it takes the record off. An object moved with **Cut** and **Paste**, or pasted from another app, keeps its tour IDs, unless this app holds an object with the same ID, as a duplicated app does. So does a master item made from an object with **Add to master items**. To show one tour on several sheets, use a master visualization: its linked copies share their tours and tour IDs.
+
+Objects copied with version 1.10.2 or earlier, or copied from an object not yet shown in edit mode with 1.11.0, still share their tour IDs with the original. To separate such a copy, open its **Edit Tours**, **Export** all its tours, and import the file again with **Replace All**, which gives every tour a new ID. Users then see its auto-start tours once more, as new tours.
+
 ---
 
 ## Configuration Reference
@@ -239,7 +245,7 @@ flowchart TD
 
 The seen flag is stored when the tour ends, by **Done**, the close button, Esc, or leaving the sheet. It is kept in the browser's `localStorage`, under `onboard-qs:<appId>:<sheetId>:<tourId>:v<version>`. Raising **Tour version** gives the tour a new key, so it starts by itself again for everyone. A tour started from the button is marked as seen when it ends, too. A tour starts by itself at most once per visit to the sheet. When more than one tour on a sheet would, the first to start runs and the others don't start on that visit.
 
-With **Remember "seen" for** set to _The whole app_, the key has `app` in place of the sheet ID, so a tour seen on one sheet doesn't start by itself on any other. That needs the same tour, with the same tour ID, on each sheet: linked copies of one master visualization, or objects copied from each other. A linked copy's tours are edited on the master item (**Master items**, select it, **Edit**, then **Edit Tours**); on the copy itself, **Edit Tours** shows them read-only. [docs/CHANGELOG-RECIPE.md](docs/CHANGELOG-RECIPE.md) uses it for a "What's new" dialog that shows once per release.
+With **Remember "seen" for** set to _The whole app_, the key has `app` in place of the sheet ID, so a tour seen on one sheet doesn't start by itself on any other. That needs the same tour, with the same tour ID, on each sheet: linked copies of one master visualization. An object pasted with **Copy** and **Paste** gets tour IDs of its own, so its tours are separate from the original's (see [Copied objects](#copied-objects)). A linked copy's tours are edited on the master item (**Master items**, select it, **Edit**, then **Edit Tours**); on the copy itself, **Edit Tours** shows them read-only. [docs/CHANGELOG-RECIPE.md](docs/CHANGELOG-RECIPE.md) uses it for a "What's new" dialog that shows once per release.
 
 #### Update expressions at each step
 

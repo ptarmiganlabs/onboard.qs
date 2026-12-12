@@ -187,11 +187,13 @@ export default function supernova(galaxy) {
                 };
             }, []);
 
-            // Give tours added in the property panel a tourId, keeping their
-            // formulas (#385). Only while editing: a viewer can't save them.
+            // Give tours added in the property panel, duplicated there or
+            // pasted with their object a tourId of their own, keeping their
+            // formulas (#385, #387, #389). Only while editing: a viewer can't
+            // save them.
             useEffect(() => {
                 if (!isEditMode) return;
-                ensureUniqueTourIds(model, layout).catch((error) =>
+                ensureUniqueTourIds(model, layout, { app }).catch((error) =>
                     logger.warn('Could not save tour ids:', error)
                 );
             }, [layout.tours, isEditMode]);

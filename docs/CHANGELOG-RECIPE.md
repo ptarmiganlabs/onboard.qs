@@ -84,8 +84,10 @@ Edit the tour through the master item (master item, **Edit**, then **Edit Tours*
 a sheet, **Edit Tours** shows the tour read-only and says so
 ([#375](https://github.com/ptarmiganlabs/onboard.qs/issues/375)).
 
-Objects copied and pasted from each other share the tour ID too. A tour created again from scratch
-on another sheet is a different tour, with its own "seen" flag.
+Use the master item rather than copies of the object. An object pasted with **Copy** and **Paste**
+gets tour IDs of its own, as does a tour created again from scratch on another sheet, so each is a
+different tour with its own "seen" flag
+([#389](https://github.com/ptarmiganlabs/onboard.qs/issues/389)).
 
 ## Why it comes back for each release
 
