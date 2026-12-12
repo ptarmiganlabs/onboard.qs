@@ -61,6 +61,9 @@
         "@nebula.js/cli-build": "^7.10.0",
         "@nebula.js/cli-sense": "^7.10.0",
         "@nebula.js/cli-serve": "^7.10.0",
+        "ajv": "^8.20.0",
+        "ajv-formats": "^3.0.1",
+        "ajv-formats-draft2019": "^1.6.1",
         "archiver": "^8.0.0",
         "cloc": "^2.6.0-cloc",
         "cross-env": "^10.1.0",
@@ -89,5 +92,10 @@
         "scripts/**/*.{js,mjs,cjs}": [
             "eslint --fix"
         ]
+    },
+    "overrides": {
+        "archiver": {
+            "readdir-glob": "^4.0.0"
+        }
     }
 }
