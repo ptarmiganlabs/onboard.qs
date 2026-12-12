@@ -98,5 +98,5 @@ version, so the dialog opens again, once.
   clears the site's data, sees the latest notes again.
 - The tour doesn't know when a user last visited, so it can't show "everything since your last
   visit". Showing the latest one or two releases, as above, covers most users.
-- Changing **Remember "seen" for** gives the tour a new "seen" flag, so users who have seen it see
-  it once more.
+- Changing **Remember "seen" for** can show the dialog again to users who have seen it. Switching
+  to _The whole app_ shows it once more; switching back to _This sheet_ shows it once on each sheet.

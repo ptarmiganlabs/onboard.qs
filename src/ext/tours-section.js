@@ -5,7 +5,7 @@ import { DIALOG_SIZE_OPTIONS } from '../util/dialog-size';
 import { extractExpression, wrapIfExpression } from '../util/expressions';
 import { isInvalidSelectorText } from '../util/css-selector';
 import { openTourEditorFor } from '../ui/tour-editor';
-import { SEEN_SCOPE_HELP, SEEN_SCOPE_OPTIONS } from '../tour/seen-scope';
+import { SEEN_SCOPE_HELP, SEEN_SCOPE_OPTIONS, seenScopeApplies } from '../tour/seen-scope';
 
 /**
  * Get the list of objects on the current sheet for dropdown population.
@@ -275,8 +275,7 @@ export function toursSection() {
                                          * @param {object} data - Current property data row.
                                          * @returns {boolean} True if item should be shown.
                                          */
-                                        show: (data) =>
-                                            data.autoStart === true && data.showOnce !== false,
+                                        show: (data) => seenScopeApplies(data),
                                     },
                                     tourVersion: {
                                         ref: 'tourVersion',

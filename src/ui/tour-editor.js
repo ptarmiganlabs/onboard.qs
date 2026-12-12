@@ -8,7 +8,12 @@ import { confirmDiscardChanges } from './confirm-discard';
 import { DIALOG_SIZE_OPTIONS, getDialogSize } from '../util/dialog-size';
 import { wrapExpressions, overlayExpressions, readNumberOrFormula } from '../util/expressions';
 import { isInvalidSelectorText } from '../util/css-selector';
-import { SEEN_SCOPE_APP, SEEN_SCOPE_HELP, SEEN_SCOPE_OPTIONS } from '../tour/seen-scope';
+import {
+    SEEN_SCOPE_APP,
+    SEEN_SCOPE_HELP,
+    SEEN_SCOPE_OPTIONS,
+    seenScopeApplies,
+} from '../tour/seen-scope';
 
 /**
  * Modal tour editor for edit mode.
@@ -534,20 +539,27 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
             });
         }
 
+        // Where "seen" is remembered matters only for a tour that starts by
+        // itself and is shown once, as in the property panel
+        const seenScopeField = overlay.querySelector('.onboard-qs-editor__tour-seen-scope-field');
+        /** Show or hide "Remember 'seen' for" to match the tour's settings. */
+        const showSeenScope = () => {
+            if (seenScopeField) seenScopeField.style.display = seenScopeApplies(tour) ? '' : 'none';
+        };
+
         const autoStartCheck = overlay.querySelector('.onboard-qs-editor__tour-autostart');
         if (autoStartCheck) {
             autoStartCheck.addEventListener('change', (e) => {
                 tour.autoStart = e.target.checked;
+                showSeenScope();
             });
         }
 
-        const seenScopeField = overlay.querySelector('.onboard-qs-editor__tour-seen-scope-field');
         const showOnceCheck = overlay.querySelector('.onboard-qs-editor__tour-showonce');
         if (showOnceCheck) {
             showOnceCheck.addEventListener('change', (e) => {
                 tour.showOnce = e.target.checked;
-                // Where "seen" is remembered matters only while it is remembered
-                if (seenScopeField) seenScopeField.style.display = e.target.checked ? '' : 'none';
+                showSeenScope();
             });
         }
 
@@ -1132,9 +1144,9 @@ function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
                     </label>
                     <label class="onboard-qs-editor__field onboard-qs-editor__field--inline">
                         <input type="checkbox" class="onboard-qs-editor__tour-showonce" ${tour.showOnce !== false ? 'checked' : ''} />
-                        <span>Show only once per user ${infoIcon('When enabled, the auto-started tour is only shown once per user (tracked in localStorage). Increment Tour version to reset.')}</span>
+                        <span>Show only once per user ${infoIcon('When enabled, the auto-started tour is only shown once per user (tracked in localStorage). Raise Tour version in the property panel to show it again.')}</span>
                     </label>
-                    <label class="onboard-qs-editor__field onboard-qs-editor__tour-seen-scope-field" style="${tour.showOnce === false ? 'display:none' : ''}">
+                    <label class="onboard-qs-editor__field onboard-qs-editor__tour-seen-scope-field" style="${seenScopeApplies(tour) ? '' : 'display:none'}">
                         <span>Remember "seen" for ${infoIcon(SEEN_SCOPE_HELP)}</span>
                         <select class="onboard-qs-editor__select onboard-qs-editor__tour-seen-scope">
                             ${buildSeenScopeOptions(tour)}
