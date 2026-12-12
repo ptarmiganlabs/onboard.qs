@@ -113,9 +113,11 @@ function fakeModel(props) {
             assert.equal(soft, false);
             model.patches.push(...patches);
             for (const { qOp, qPath, qValue } of patches) {
-                assert.equal(qOp, 'add');
                 const [, tours, index, key] = qPath.split('/');
-                model.stored[tours][index][key] = JSON.parse(qValue);
+                const tour = model.stored[tours][index];
+                // add for a missing id, replace for one that is there
+                assert.equal(qOp, tour[key] ? 'replace' : 'add', qPath);
+                tour[key] = JSON.parse(qValue);
             }
         },
         setProperties: async () => assert.fail('the whole properties are written back'),
@@ -234,6 +236,78 @@ test('a linked copy of a master item is left alone, wherever the link shows (#37
     const modelB = fakeModel(inProps.props);
     assert.equal(await addMissingTourIds(modelB, inProps.layout, new Set()), 'linked');
     assert.equal(modelB.patches.length, 0);
+});
+
+/**
+ * An object whose third tour is a copy, made with the property panel's
+ * Duplicate, of its second, so it has the second's tourId (#387).
+ *
+ * @returns {{ props: object, layout: object }} Stored properties and the layout Sense evaluated.
+ */
+function objectWithDuplicatedTour() {
+    const tour = (tourId, name) => ({
+        tourId,
+        tourName: name,
+        tourVersion: 1,
+        steps: [{ popoverTitle: { qStringExpression: { qExpr: "='Step ' & 1" } } }],
+    });
+    const props = {
+        qInfo: { qId: 'obj2', qType: 'onboard-qs' },
+        tours: [tour('first', 'Welcome'), tour('second', 'Sales'), tour('second', 'Sales')],
+    };
+    const layout = {
+        qInfo: { qId: 'obj2', qType: 'onboard-qs' },
+        tours: props.tours.map((t) => ({ ...t, steps: [{ popoverTitle: 'Step 1' }] })),
+    };
+    return { props, layout };
+}
+
+test('a tour copied with Duplicate gets an id of its own, and the original keeps its id (#387)', async () => {
+    const { props, layout } = objectWithDuplicatedTour();
+    const model = fakeModel(props);
+    assert.equal(await addMissingTourIds(model, layout, new Set()), 'saved');
+    // Only the copy's id is written
+    assert.deepEqual(
+        model.patches.map((p) => [p.qOp, p.qPath]),
+        [['replace', '/tours/2/tourId']]
+    );
+    const ids = model.stored.tours.map((t) => t.tourId);
+    assert.equal(ids[0], 'first');
+    assert.equal(ids[1], 'second');
+    assert.match(ids[2], /^[0-9a-f-]{36}$/);
+    // The rest of the copy, its formula included, is as it was
+    const { tourId, ...rest } = model.stored.tours[2];
+    const { tourId: _old, ...before } = props.tours[2];
+    assert.deepEqual(rest, before);
+});
+
+test('several tours with one id each get their own, and so does one without an id', async () => {
+    const { props, layout } = objectWithDuplicatedTour();
+    props.tours.push(structuredClone(props.tours[1]), { tourName: 'New Tour', steps: [] });
+    layout.tours.push(structuredClone(layout.tours[1]), { tourName: 'New Tour', steps: [] });
+    const model = fakeModel(props);
+    assert.equal(await addMissingTourIds(model, layout, new Set()), 'saved');
+    assert.deepEqual(
+        model.patches.map((p) => [p.qOp, p.qPath]),
+        [
+            ['replace', '/tours/2/tourId'],
+            ['replace', '/tours/3/tourId'],
+            ['add', '/tours/4/tourId'],
+        ]
+    );
+    const ids = model.stored.tours.map((t) => t.tourId);
+    assert.equal(new Set(ids).size, 5);
+});
+
+test('a copy is given a new id once a session, so an Undo of it stays undone', async () => {
+    const { props, layout } = objectWithDuplicatedTour();
+    const given = new Set();
+    const model = fakeModel(props);
+    assert.equal(await addMissingTourIds(model, layout, given), 'saved');
+    // Sense's Undo puts the copied id back
+    model.stored = structuredClone(props);
+    assert.equal(await addMissingTourIds(model, layout, given), 'none');
+    assert.equal(model.patches.length, 1);
 });
 
 /**

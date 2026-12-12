@@ -9,8 +9,28 @@ import { generateUUID } from './uuid';
 const givenIds = new Set();
 
 /**
- * Give every tour of an object a tourId, for tours added in the property
- * panel, which has no way to set one.
+ * Whether each tour needs a new tourId: it has none, or an earlier tour
+ * has the same one.
+ *
+ * @param {object[]} tours - The object's tours.
+ * @returns {boolean[]} For each tour, whether it needs a new id.
+ */
+function needsNewId(tours) {
+    const seen = new Set();
+    return tours.map((tour) => {
+        if (!tour?.tourId) return true;
+        if (seen.has(tour.tourId)) return true;
+        seen.add(tour.tourId);
+        return false;
+    });
+}
+
+/**
+ * Give every tour of an object a tourId of its own. Tours added in the
+ * property panel have none, as the panel has no way to set one, and a tour
+ * copied with the panel's Duplicate has the original's (#387). The first
+ * tour with an id keeps it, so the original keeps its own and only the copy
+ * gets a new one.
  *
  * Only the ids are written, each as a patch of its own tour. The layout's
  * tours can't be written back instead: Sense has evaluated their formulas
@@ -28,10 +48,10 @@ const givenIds = new Set();
  * @param {object} model - The object's model, with getProperties() and applyPatches().
  * @param {object} layout - The object's layout.
  * @param {Set<string>} [given] - The tours given an id already; the session's by default.
- * @returns {Promise<'saved'|'none'|'linked'>} Whether ids were saved, none were missing, or the object is a linked copy.
+ * @returns {Promise<'saved'|'none'|'linked'>} Whether ids were saved, none were needed, or the object is a linked copy.
  */
 export async function addMissingTourIds(model, layout, given = givenIds) {
-    if (!layout?.tours?.some((tour) => !tour.tourId)) return 'none';
+    if (!Array.isArray(layout?.tours) || !needsNewId(layout.tours).includes(true)) return 'none';
     // A linked copy gets its tourIds when the master renders, in its edit
     // view, as writing the master from a copy on a sheet would need edit
     // rights the viewer may not have.
@@ -41,13 +61,14 @@ export async function addMissingTourIds(model, layout, given = givenIds) {
     if (props.qExtendsId) return 'linked';
     if (!Array.isArray(props.tours)) return 'none';
     const objectId = props.qInfo?.qId ?? layout.qInfo?.qId;
+    const needed = needsNewId(props.tours);
     const patches = [];
     props.tours.forEach((tour, index) => {
         const key = `${objectId}:${index}:${props.tours.length}`;
-        if (tour.tourId || given.has(key)) return;
+        if (!needed[index] || given.has(key)) return;
         given.add(key);
         patches.push({
-            qOp: 'add',
+            qOp: tour?.tourId ? 'replace' : 'add',
             qPath: `/tours/${index}/tourId`,
             qValue: JSON.stringify(generateUUID()),
         });

@@ -165,7 +165,7 @@ Each arrow is an import. The map shows the main ones only: it leaves out most im
 | `util/markdown-shortcuts.js`   | GitHub-style keyboard shortcuts for Markdown textareas.                                                                                                                                                                                                                                                                         |
 | `util/sanitize.js`             | Checks Lui icon names, so a configured icon can't inject CSS classes.                                                                                                                                                                                                                                                           |
 | `util/tab-switcher.js`         | Tab container support: builds the tab-container map, and switches to a step's tab before the step is shown. See [Tab container support](TOUR-SYSTEM.md#tab-container-support).                                                                                                                                                  |
-| `util/tour-ids.js`             | Gives tours added in the property panel a tourId when the object renders in edit mode. Only the ids are patched in, so formulas and the property panel's own edits stay as they are (#385); each tour gets one once a session, so Sense's Undo of it stays undone; a linked copy of a master item is left alone (#375).         |
+| `util/tour-ids.js`             | Gives each tour its own tourId in edit mode: tours added in the property panel have none, and its Duplicate copies the original's (#387). Only the ids are patched in, keeping formulas (#385); each tour once a session, so Undo stays undone; a linked copy of a master item is left alone (#375).                            |
 | `util/uuid.js`                 | UUID v4 generator for tour/step IDs.                                                                                                                                                                                                                                                                                            |
 | `util/visibility.js`           | Evaluates the show condition of a tour or step: hidden for `0`, `'0'` and `'false'` (in any case), shown otherwise.                                                                                                                                                                                                             |
 
@@ -326,7 +326,7 @@ src/
     ├── markdown-shortcuts.js # Markdown keyboard shortcuts
     ├── sanitize.js           # Lui icon name sanitizer
     ├── tab-switcher.js       # Tab container auto-switching
-    ├── tour-ids.js           # tourIds for tours added in the property panel
+    ├── tour-ids.js           # tourIds for tours added or duplicated in the property panel
     ├── uuid.js               # UUID v4 generator
     └── visibility.js         # Show conditions of tours and steps
 ```
