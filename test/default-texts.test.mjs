@@ -141,7 +141,7 @@ test('a new object and tour, made in a Swedish Sense UI, start with Swedish text
     assert.deepEqual(texts.panelTour, texts.demoTour);
 });
 
-test('a language Onboard.qs has no texts in, or no translator, gives English', () => {
+test('a language Onboard.qs has no texts in gives English, and no language keeps it', () => {
     const english = {
         object: ['Start Tour', 'Start Tour'],
         demoTour: ['Next', 'Previous', 'Done', '{{current}} of {{total}}'],
@@ -151,6 +151,16 @@ test('a language Onboard.qs has no texts in, or no translator, gives English', (
     assert.deepEqual(startTexts(galaxyIn('pt-BR')), english);
     assert.deepEqual(startTexts(galaxyIn('')), english);
     assert.deepEqual(startTexts({}), english);
+});
+
+test('a galaxy without a language leaves the language set earlier in place', () => {
+    const swedish = startTexts(galaxyIn('sv-SE'));
+    assert.deepEqual(swedish.object, ['Starta guide', 'Starta guide']);
+    assert.deepEqual(startTexts({}), swedish);
+    assert.deepEqual(startTexts(galaxyIn('')), swedish);
+    assert.deepEqual(startTexts({ translator: {} }), swedish);
+    assert.equal(bundle.defaultTexts().next, 'Nästa');
+    bundle.setTextLanguage('en');
 });
 
 test('locales map to the language of their texts', () => {

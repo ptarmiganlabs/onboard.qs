@@ -1,14 +1,12 @@
-import { defaultTexts, newTourTexts } from './util/default-texts';
-
 /**
  * Default properties for a new Onboard.qs object. The start buttons and the
- * demo tour's buttons use the Sense UI language (#382), so this is read
- * after setTextLanguage() has run.
+ * demo tour's buttons take the given texts, which supernova() reads in the
+ * Sense UI language (#382).
  *
+ * @param {{startTour: string, next: string, previous: string, done: string, progress: string}} texts - The texts, as defaultTexts() gives them.
  * @returns {object} The properties a new object starts with.
  */
-export default function initialProperties() {
-    const texts = defaultTexts();
+export default function initialProperties(texts) {
     return {
         showTitles: false,
         title: 'Onboard.qs',
@@ -66,7 +64,10 @@ export default function initialProperties() {
                 showOnce: true,
                 tourVersion: 4,
                 showProgress: true,
-                ...newTourTexts(),
+                nextBtnText: texts.next,
+                prevBtnText: texts.previous,
+                doneBtnText: texts.done,
+                progressText: texts.progress,
                 allowKeyboard: true,
                 steps: [
                     {

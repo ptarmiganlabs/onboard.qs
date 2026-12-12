@@ -437,7 +437,9 @@ The English format `'#,##0.0'` gives wrong numbers in that app.
 **Button Labels** in the property panel or **Navigation Buttons** in the tour editor. In Swedish that's
 `{{current}} av {{total}}`: the step number goes in place of `{{current}}` and the number of steps in
 place of `{{total}}`, once each. Every tour in the Swedish demo app sets it. In 1.8.2 the counter is
-always English.
+always English. From 1.11.0 a tour made in a Swedish Sense UI starts with it, and with Nästa, Föregående
+and Klar on its buttons, so there's nothing to type
+([#382](https://github.com/ptarmiganlabs/onboard.qs/issues/382)).
 
 The demo uses one app per language. Since nearly every text field takes an expression, one app can also
 carry both, picking each text from a variable or a language field, for example
@@ -541,7 +543,9 @@ selection.
   with the Sense version. Use `id`, `data-tid`, `data-testid` and `tid` attributes, and run your tours
   after each Sense upgrade.
 - **The progress text is set per tour** from 1.9.0
-  ([#282](https://github.com/ptarmiganlabs/onboard.qs/issues/282)). In 1.8.2 it is always English.
+  ([#282](https://github.com/ptarmiganlabs/onboard.qs/issues/282)). In 1.8.2 it is always English. From
+  1.11.0 a new tour starts with it, and its button texts, in the Sense UI language
+  ([#382](https://github.com/ptarmiganlabs/onboard.qs/issues/382)).
 - **Several objects on a sheet** share one toolbar button, which lists all their tours.
 
 ## Further reading

@@ -166,21 +166,21 @@ Only objects with **Show toolbar button** on take part. The button's text and co
 
 ### Widget Appearance
 
-| Property             | Type     | Default      | Description                                                                                                                             |
-| -------------------- | -------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Show start button    | Boolean  | `true`       | Display a "Start Tour" button in analysis mode                                                                                          |
-| Button text          | String   | `Start Tour` | Label on the start button (expression-enabled)                                                                                          |
-| Button style         | Dropdown | `Primary`    | `Primary`, `Secondary`, `Minimal`, `Outlined`, `Pill`                                                                                   |
-| Horizontal alignment | Dropdown | `Center`     | `Left`, `Center`, `Right`                                                                                                               |
-| Vertical alignment   | Dropdown | `Center`     | `Top`, `Center`, `Bottom`                                                                                                               |
-| Button width (%)     | String   | Auto         | Width of the button as a percentage (1–100) of the extension object. Leave empty for auto (content-based) sizing. (expression-enabled)  |
-| Button height (%)    | String   | Auto         | Height of the button as a percentage (1–100) of the extension object. Leave empty for auto (content-based) sizing. (expression-enabled) |
-| Fill entire widget   | Boolean  | `false`      | Expand the button to cover the entire extension object area edge-to-edge, removing all internal spacing and border radius               |
-| Hide hover menu      | Boolean  | `false`      | Hide the object hover menu (three-dot menu and expand button). Overrides the app-level setting                                          |
-| Hide context menu    | Boolean  | `false`      | Hide the right-click context menu on this extension object. Overrides the app-level setting                                             |
-| Show toolbar button  | Boolean  | `false`      | Inject a "Start Tour" button into the Qlik Sense app toolbar (top-right area)                                                           |
-| Toolbar button text  | String   | `Start Tour` | Label on the toolbar button (expression-enabled). Only visible when toolbar button is enabled                                           |
-| Hide sheet widget    | Boolean  | `false`      | Completely hide the extension object on the sheet in analysis mode. Only visible when toolbar button is enabled                         |
+| Property             | Type     | Default      | Description                                                                                                                                                                                |
+| -------------------- | -------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Show start button    | Boolean  | `true`       | Display a "Start Tour" button in analysis mode                                                                                                                                             |
+| Button text          | String   | `Start Tour` | Label on the start button (expression-enabled). Starts in the Sense UI language, see [Tour Overlay & Navigation](#tour-overlay--navigation)                                                |
+| Button style         | Dropdown | `Primary`    | `Primary`, `Secondary`, `Minimal`, `Outlined`, `Pill`                                                                                                                                      |
+| Horizontal alignment | Dropdown | `Center`     | `Left`, `Center`, `Right`                                                                                                                                                                  |
+| Vertical alignment   | Dropdown | `Center`     | `Top`, `Center`, `Bottom`                                                                                                                                                                  |
+| Button width (%)     | String   | Auto         | Width of the button as a percentage (1–100) of the extension object. Leave empty for auto (content-based) sizing. (expression-enabled)                                                     |
+| Button height (%)    | String   | Auto         | Height of the button as a percentage (1–100) of the extension object. Leave empty for auto (content-based) sizing. (expression-enabled)                                                    |
+| Fill entire widget   | Boolean  | `false`      | Expand the button to cover the entire extension object area edge-to-edge, removing all internal spacing and border radius                                                                  |
+| Hide hover menu      | Boolean  | `false`      | Hide the object hover menu (three-dot menu and expand button). Overrides the app-level setting                                                                                             |
+| Hide context menu    | Boolean  | `false`      | Hide the right-click context menu on this extension object. Overrides the app-level setting                                                                                                |
+| Show toolbar button  | Boolean  | `false`      | Inject a "Start Tour" button into the Qlik Sense app toolbar (top-right area)                                                                                                              |
+| Toolbar button text  | String   | `Start Tour` | Label on the toolbar button (expression-enabled). Only visible when toolbar button is enabled. Starts in the Sense UI language, see [Tour Overlay & Navigation](#tour-overlay--navigation) |
+| Hide sheet widget    | Boolean  | `false`      | Completely hide the extension object on the sheet in analysis mode. Only visible when toolbar button is enabled                                                                            |
 
 > **Note on Button Sizing**: By default, the button sizes itself to its contents. You can use **Button width (%)** and **Button height (%)** to set a relative size within the available space. If you want the button to completely fill the Qlik Sense object area (edge-to-edge), enable **Fill entire widget**. When "Fill" is enabled, the alignment and width/height percentage properties are ignored.
 
