@@ -104,6 +104,7 @@ onboard.qs/
         ├── markdown-shortcuts.js # Markdown keyboard shortcuts
         ├── sanitize.js       # Lui icon name sanitizer
         ├── tab-switcher.js   # Tab container auto-switching
+        ├── tour-ids.js       # tourIds for tours added in the property panel
         ├── uuid.js           # UUID v4 generator
         └── visibility.js     # Show conditions of tours and steps
 ```

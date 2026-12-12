@@ -16,7 +16,7 @@ import { endAutoStartVisit } from './tour/tour-helpers';
 import { closeTourForSheet, refreshRunningTour } from './tour/tour-runner';
 import { registerToolbarTours, unregisterToolbarTours } from './ui/toolbar-injector';
 import { detectPlatform, detectPlatformType, getPlatformAdapter } from './platform/index';
-import { generateUUID } from './util/uuid';
+import { addMissingTourIds } from './util/tour-ids';
 import { defaultTexts, setTextLanguage } from './util/default-texts';
 import { resolveTheme, injectPopoverTheme } from './theme/resolve';
 import logger, { PACKAGE_VERSION, BUILD_DATE } from './util/logger';
@@ -187,29 +187,12 @@ export default function supernova(galaxy) {
                 };
             }, []);
 
-            // Ensure each tour has an ID (for tours created via property panel without the modal editor)
+            // Give tours added in the property panel a tourId, keeping their
+            // formulas (#385)
             useEffect(() => {
-                if (!layout.tours) return;
-                let needsUpdate = false;
-                const tours = layout.tours.map((tour) => {
-                    if (!tour.tourId) {
-                        needsUpdate = true;
-                        return { ...tour, tourId: generateUUID() };
-                    }
-                    return tour;
-                });
-                // A linked copy's tours are the master's: its own properties
-                // can't change them (#375). They get their tourIds only when the
-                // master renders, in its edit view, as writing the master from a
-                // copy on a sheet would need edit rights the viewer may not have.
-                if (needsUpdate && !layout.qExtendsId) {
-                    model.getProperties().then((props) => {
-                        // The link may show only in the properties
-                        if (props.qExtendsId) return;
-                        props.tours = tours;
-                        model.setProperties(props);
-                    });
-                }
+                addMissingTourIds(model, layout).catch((error) =>
+                    logger.warn('Could not save tour ids:', error)
+                );
             }, [layout.tours]);
 
             // On unmount, if the user has left the sheet, end its auto-start
