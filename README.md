@@ -671,6 +671,10 @@ If your dashboard includes customized theme or widget styling, an **Include them
 
 During import, an optional **Import theme settings** toggle lets you also overwrite the current theme/widget configuration with the values from the import file.
 
+Tour names, step titles and button texts keep their characters on import, `<`, `>` and `&` included. HTML tags in them are removed, so a `<` directly followed by a letter starts a tag: `Actual<Budget` is imported as `Actual`. Write `Actual < Budget` instead.
+
+Up to version 1.10.2, a name or text that contained a `<` was imported with `&lt;`, `&gt;` and `&amp;` in place of those characters, and the tour menus show them that way. To repair such a tour, import the same file again with **Replace Matching**: it recognises the old name and replaces the tour. Or retype the text.
+
 ---
 
 ## Standalone Dialog Steps
