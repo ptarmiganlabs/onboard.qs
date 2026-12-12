@@ -6,6 +6,7 @@ import { extractExpression, wrapIfExpression } from '../util/expressions';
 import { isInvalidSelectorText } from '../util/css-selector';
 import { openTourEditorFor } from '../ui/tour-editor';
 import { SEEN_SCOPE_HELP, SEEN_SCOPE_OPTIONS, seenScopeApplies } from '../tour/seen-scope';
+import { defaultTexts } from '../util/default-texts';
 
 /**
  * Get the list of objects on the current sheet for dropdown population.
@@ -162,6 +163,8 @@ const getObjectList = async (_data, handler) => {
  * @returns {object} Property panel section definition.
  */
 export function toursSection() {
+    // The step buttons and progress text start in the Sense UI language (#382)
+    const texts = defaultTexts();
     return {
         type: 'items',
         label: 'Tours',
@@ -396,7 +399,7 @@ export function toursSection() {
                                         label: 'Next button text',
                                         description:
                                             'Label shown on the Next button in the popover. Supports expressions for localization.',
-                                        defaultValue: 'Next',
+                                        defaultValue: texts.next,
                                         expression: 'optional',
                                     },
                                     prevBtnText: {
@@ -405,7 +408,7 @@ export function toursSection() {
                                         label: 'Previous button text',
                                         description:
                                             'Label shown on the Previous button. Supports expressions for localization.',
-                                        defaultValue: 'Previous',
+                                        defaultValue: texts.previous,
                                         expression: 'optional',
                                     },
                                     doneBtnText: {
@@ -414,7 +417,7 @@ export function toursSection() {
                                         label: 'Done button text',
                                         description:
                                             'Label shown on the final step button. Supports expressions for localization.',
-                                        defaultValue: 'Done',
+                                        defaultValue: texts.done,
                                         expression: 'optional',
                                     },
                                     progressText: {
@@ -423,7 +426,7 @@ export function toursSection() {
                                         label: 'Progress text',
                                         description:
                                             'Progress counter shown in each popover. {{current}} becomes the step number and {{total}} the number of steps; each is filled in once. Supports expressions for localization.',
-                                        defaultValue: '{{current}} of {{total}}',
+                                        defaultValue: texts.progress,
                                         expression: 'optional',
                                         /**
                                          * Show only while the progress indicator is on.

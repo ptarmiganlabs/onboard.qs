@@ -1,6 +1,7 @@
 import { startTour, handleAutoStart } from '../tour/tour-helpers';
 import { resolveTheme, applyThemeToElement } from '../theme/resolve';
 import { isVisible } from '../util/visibility';
+import { defaultTexts } from '../util/default-texts';
 import { sanitizeIconName } from '../util/sanitize';
 
 /**
@@ -58,7 +59,7 @@ export function renderWidget(element, layout, context) {
     }
 
     // Build button UI
-    const buttonText = widgetConfig.buttonText || 'Start Tour';
+    const buttonText = widgetConfig.buttonText || defaultTexts().startTour;
     const buttonStyle = widgetConfig.buttonStyle || 'primary';
     const hAlign = widgetConfig.horizontalAlign || 'center';
     const vAlign = widgetConfig.verticalAlign || 'center';
