@@ -857,9 +857,9 @@ test("a tour's dialogs get its object's theme class, and only with an object", a
 
     await runner.runTour(twoSteps, { appId: 'app1', sheetId: 'sheet1', objectId: 'obj:1' });
     assert.deepEqual(classes(), [
-        'onboard-qs-popover onboard-qs-popover--obj_1',
-        'onboard-qs-popover onboard-qs-popover--obj_1 onboard-qs-dialog-small',
-        'onboard-qs-popover onboard-qs-popover--obj_1 onboard-qs-dialog-medium',
+        'onboard-qs-popover onboard-qs-popover--obj_3a_1',
+        'onboard-qs-popover onboard-qs-popover--obj_3a_1 onboard-qs-dialog-small',
+        'onboard-qs-popover onboard-qs-popover--obj_3a_1 onboard-qs-dialog-medium',
     ]);
     // Steps built again at a move keep it, with the tour's expressions updated at each step
     runner.reset();
@@ -874,7 +874,7 @@ test("a tour's dialogs get its object's theme class, and only with an object", a
     );
     await runner.clickNext();
     assert.ok(
-        classes().every((c) => c.includes('onboard-qs-popover--obj_1')),
+        classes().every((c) => c.includes('onboard-qs-popover--obj_3a_1')),
         classes().join(' | ')
     );
 
@@ -884,6 +884,21 @@ test("a tour's dialogs get its object's theme class, and only with an object", a
         'onboard-qs-popover',
         'onboard-qs-popover onboard-qs-dialog-small',
         'onboard-qs-popover onboard-qs-dialog-medium',
+    ]);
+});
+
+test('object IDs that differ only in other characters get different theme classes', async () => {
+    const tour = { tourId: 'c', tourName: 'C', steps: [{ selectorType: 'none' }] };
+    const classes = [];
+    for (const objectId of ['obj:1', 'obj_1', 'obj.1']) {
+        runner.reset();
+        await runner.runTour(tour, { appId: 'app1', sheetId: 'sheet1', objectId });
+        classes.push(runner.currentConfig().popoverClass);
+    }
+    assert.deepEqual(classes, [
+        'onboard-qs-popover onboard-qs-popover--obj_3a_1',
+        'onboard-qs-popover onboard-qs-popover--obj_5f_1',
+        'onboard-qs-popover onboard-qs-popover--obj_2e_1',
     ]);
 });
 

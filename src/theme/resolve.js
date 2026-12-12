@@ -143,10 +143,15 @@ export function applyThemeToElement(element, cssVars) {
  * rendered last.
  *
  * @param {string} objectId - ID of the Onboard.qs object.
- * @returns {string} The class name, with anything but letters, digits, `_` and `-` replaced.
+ * @returns {string} The class name. Anything but letters, digits and `-` is written as `_`,
+ *   its code point in hex and `_` again, so two different IDs never share a class.
  */
 export function popoverThemeClass(objectId) {
-    return `onboard-qs-popover--${String(objectId).replace(/[^A-Za-z0-9_-]/g, '_')}`;
+    const safe = String(objectId).replace(
+        /[^A-Za-z0-9-]/gu,
+        (c) => `_${c.codePointAt(0).toString(16)}_`
+    );
+    return `onboard-qs-popover--${safe}`;
 }
 
 /**

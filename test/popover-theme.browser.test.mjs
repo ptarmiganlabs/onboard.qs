@@ -140,8 +140,21 @@ test("each object's dialogs get its own colours, whichever object rendered last 
 
 test('each object has one style element, updated when it renders again', async (t) => {
     if (unavailable) return t.skip(unavailable);
-    const styles = await page.evaluate(() =>
-        [...document.querySelectorAll('style[id^="onboard-qs-popover--"]')].map((s) => s.id)
-    );
-    assert.deepEqual(styles.sort(), ['onboard-qs-popover--blue', 'onboard-qs-popover--gold']);
+    await renderAndRead(['blue', 'gold']);
+    // Blue renders again, with Gold's colours
+    const after = await page.evaluate((gold) => {
+        const { resolveTheme, injectPopoverTheme } = window.onboardTheme;
+        injectPopoverTheme(
+            'blue',
+            resolveTheme({ qInfo: { qId: 'blue' }, popoverTitleColor: { color: gold.title } })
+        );
+        const styles = [...document.querySelectorAll('style[id^="onboard-qs-popover--"]')];
+        return {
+            ids: styles.map((s) => s.id).sort(),
+            blue: document.getElementById('onboard-qs-popover--blue').textContent,
+        };
+    }, OBJECTS.gold);
+    assert.deepEqual(after.ids, ['onboard-qs-popover--blue', 'onboard-qs-popover--gold']);
+    assert.match(after.blue, new RegExp(`--oqs-popover-title: ${OBJECTS.gold.title}`));
+    assert.doesNotMatch(after.blue, new RegExp(OBJECTS.blue.title));
 });

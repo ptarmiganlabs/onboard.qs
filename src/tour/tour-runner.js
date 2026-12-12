@@ -399,7 +399,8 @@ function anotherTourRunning(tourConfig) {
  * @param {string} [options.appId] - App ID for localStorage tracking.
  * @param {string} [options.sheetId] - Sheet the tour belongs to. Also used for localStorage tracking.
  * @param {string} [options.allowedUriPatterns] - Comma-separated URL prefixes for media sources.
- * @param {string} [options.objectId] - ID of the Onboard.qs object the tour belongs to.
+ * @param {string} [options.objectId] - ID of the Onboard.qs object the tour belongs to. Without
+ *   it the tour's dialogs get no theme, only style.css's fallbacks.
  * @param {() => Promise<object>} [options.getLayout] - Gets the current layout of that object.
  *   Needed, with objectId, for the tour's "Update expressions at each step" setting.
  * @param {(tourConfig: object) => void} [options.onComplete] - Callback when tour finishes.
@@ -430,6 +431,11 @@ export async function runTour(tourConfig, options = {}) {
 
     // The object's theme, which its own style element scopes to this class (#319)
     const themeClass = objectId ? popoverThemeClass(objectId) : '';
+    if (!objectId) {
+        logger.debug(
+            `Tour "${tourConfig.tourName}" started without an object ID: its dialogs get no theme, only style.css's fallbacks`
+        );
+    }
 
     // Invalid selectors reported in this run, which builds its steps again at
     // each move when its expressions are evaluated again
