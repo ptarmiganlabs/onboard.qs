@@ -484,6 +484,17 @@ test('nothing about the copy is changed when the object copied from can not be r
     }
 });
 
+test('an object copied from that can not be read is asked about once a session', async () => {
+    const { props, layout } = pastedObject();
+    const given = new Set();
+    const model = fakeModel(props);
+    const app = fakeApp({}, Object.assign(new Error('Access denied'), { code: 5 }));
+    assert.equal(await ensureUniqueTourIds(model, layout, { app, given }), 'none');
+    assert.equal(await ensureUniqueTourIds(model, layout, { app, given }), 'none');
+    assert.deepEqual(app.asked, ['obj1']);
+    assert.equal(model.patches.length, 0);
+});
+
 test('an object saved before the record existed is given it, keeping its tour ids', async () => {
     const { props, layout } = objectWithNewTour();
     delete props.tourIdsObjectId;

@@ -122,6 +122,8 @@ export function idsForCopy(tours) {
  */
 export async function ensureUniqueTourIds(model, layout, { app, given = givenIds } = {}) {
     if (!Array.isArray(layout?.tours) || layout.tours.length === 0) return 'none';
+    // An object whose record was undone reads its properties at each change
+    // for the rest of the session; that read is the price of a lasting Undo
     const ownsIds = Boolean(layout.qInfo?.qId) && layout[TOUR_IDS_OWNER] === layout.qInfo.qId;
     if (ownsIds && !needsNewId(layout.tours).includes(true)) return 'none';
     // A linked copy gets its tourIds when the master renders, in its edit
@@ -140,8 +142,10 @@ export async function ensureUniqueTourIds(model, layout, { app, given = givenIds
     let pasted = false;
     if (objectId && owner !== objectId && !given.has(ownerKey)) {
         const relation = owner ? await relationToOwner(app, owner, objectId) : 'kept';
+        // Asked once a session: an object copied from that can't be read now
+        // is asked about again in the next session, not at every change
+        given.add(ownerKey);
         if (relation !== 'unknown') {
-            given.add(ownerKey);
             pasted = relation === 'copy';
             patches.push({
                 qOp: owner ? 'replace' : 'add',
