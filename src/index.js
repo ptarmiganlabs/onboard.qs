@@ -193,7 +193,9 @@ export default function supernova(galaxy) {
                     }
                     return tour;
                 });
-                if (needsUpdate) {
+                // A linked copy's tours are the master's: its own properties
+                // can't change them (#375)
+                if (needsUpdate && !layout.qExtendsId) {
                     model.getProperties().then((props) => {
                         props.tours = tours;
                         model.setProperties(props);

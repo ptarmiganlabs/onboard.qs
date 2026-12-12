@@ -1,7 +1,8 @@
 /**
- * Tests for the tour editor's "Remember 'seen' for" setting (#374), with the
- * real src/ui/tour-editor.js in headless Chrome and a fake model: when the
- * field is shown, what it starts at, and what Save stores.
+ * Tests for the tour editor, with the real src/ui/tour-editor.js in headless
+ * Chrome and a fake model: the "Remember 'seen' for" setting (#374), when the
+ * field is shown, what it starts at and what Save stores; and a linked copy
+ * of a master item, whose tours are shown read-only (#375).
  *
  * It uses the puppeteer that md-to-pdf brings in, and the tests are skipped
  * when that or its Chrome isn't there.
@@ -33,7 +34,10 @@ before(async () => {
     }
     const { outputFiles } = await esbuild.build({
         stdin: {
-            contents: `export { openTourEditor } from ${JSON.stringify(editorPath)};`,
+            contents: [
+                `export { openTourEditor } from ${JSON.stringify(editorPath)};`,
+                `export { wrapExpressions } from ${JSON.stringify(path.join(root, 'src', 'util', 'expressions.js'))};`,
+            ].join('\n'),
             resolveDir: root,
         },
         bundle: true,
@@ -192,3 +196,131 @@ test('the choice is kept when switching tours, and Save stores it', async (t) =>
         await page.close();
     }
 });
+
+/**
+ * Open the editor for a linked copy of a master item, as Sense gives it: the
+ * layout has the master's tours with their formulas evaluated, the copy's own
+ * properties have no tours, and its effective properties have the master's.
+ *
+ * @param {'layout'|'properties'} linkIn - Where the link to the master shows.
+ * @returns {Promise<void>} Resolves once the editor is open.
+ */
+async function openLinkedEditor(linkIn) {
+    page = await browser.newPage();
+    await page.setContent('<!DOCTYPE html><html><body></body></html>');
+    await page.addScriptTag({ content: bundle });
+    await page.evaluate(async (linkIn) => {
+        window.saved = [];
+        const master = [
+            {
+                tourId: 'news',
+                tourName: 'News',
+                showCondition: '=Count({1} Version) > 0',
+                tourVersion: '=Max({1} ReleaseSeq)',
+                steps: [{ selectorType: 'none', popoverTitle: "='Version ' & Max(Version)" }],
+            },
+        ];
+        const stored = JSON.parse(JSON.stringify(master));
+        window.onboardEditor.wrapExpressions(stored);
+        const evaluated = [
+            {
+                tourId: 'news',
+                tourName: 'News',
+                showCondition: '-1',
+                tourVersion: 7,
+                steps: [{ selectorType: 'none', popoverTitle: 'Version 7' }],
+            },
+        ];
+        const link = { qExtendsId: 'master1' };
+        const model = {
+            getProperties: async () => ({
+                qInfo: { qId: 'copy1', qType: 'onboard-qs' },
+                ...(linkIn === 'properties' ? link : {}),
+            }),
+            getEffectiveProperties: async () => ({ tours: JSON.parse(JSON.stringify(stored)) }),
+            setProperties: async (props) => window.saved.push(props),
+        };
+        await window.onboardEditor.openTourEditor({
+            layout: {
+                qInfo: { qId: 'copy1' },
+                ...(linkIn === 'layout' ? link : {}),
+                tours: evaluated,
+            },
+            model,
+            app: {},
+            sheetObjects: [],
+        });
+    }, linkIn);
+}
+
+/**
+ * Read what a linked copy's editor offers.
+ *
+ * @returns {Promise<object>} The notice, the header buttons, the formulas shown and the controls.
+ */
+const linkedEditor = () =>
+    page.evaluate(() => {
+        const q = (selector) => document.querySelector(selector);
+        const body = [
+            ...document.querySelectorAll(
+                '.onboard-qs-editor__body :is(input, textarea, select, button)'
+            ),
+        ];
+        return {
+            notice: q('.onboard-qs-editor__linked-notice')?.textContent.includes('Master items'),
+            header: [...document.querySelectorAll('.onboard-qs-editor__header-actions button')].map(
+                (b) => b.textContent.trim()
+            ),
+            showCondition: q('.onboard-qs-editor__tour-show-condition').value,
+            enabled: body.filter((c) => !c.disabled).map((c) => c.className),
+            controls: body.length,
+        };
+    });
+
+for (const linkIn of ['layout', 'properties']) {
+    test(`a linked copy's tours show the master's formulas, read-only, with no Save (link in ${linkIn}, #375)`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        await openLinkedEditor(linkIn);
+        try {
+            const shown = await linkedEditor();
+            assert.equal(shown.notice, true);
+            assert.deepEqual(
+                shown.header.map((label) => label.replace(/^\W+/, '')),
+                ['Export', 'Close']
+            );
+            assert.equal(shown.showCondition, '=Count({1} Version) > 0');
+            assert.ok(shown.controls > 5, `only ${shown.controls} controls`);
+            assert.deepEqual(shown.enabled, []);
+
+            // Picking a step still works, with its formula shown and locked
+            await page.click('.onboard-qs-editor__step-item[data-step-index="0"]');
+            const step = await page.evaluate(() => {
+                const title = document.querySelector('.onboard-qs-editor__step-title');
+                const enabled = [
+                    ...document.querySelectorAll(
+                        '.onboard-qs-editor__body :is(input, textarea, select, button)'
+                    ),
+                ]
+                    .filter((c) => !c.disabled)
+                    .map((c) => c.className);
+                return { title: title.value, locked: title.disabled, enabled };
+            });
+            assert.equal(step.title, "='Version ' & Max(Version)");
+            assert.equal(step.locked, true);
+            assert.deepEqual(
+                step.enabled.map((c) => c.includes('onboard-qs-editor__preview-step')),
+                [true]
+            );
+
+            // Close, with nothing to discard and nothing saved
+            await page.click('.onboard-qs-editor__cancel');
+            const after = await page.evaluate(() => ({
+                open: !!document.getElementById('onboard-qs-editor-overlay'),
+                saved: window.saved.length,
+            }));
+            assert.deepEqual(after, { open: false, saved: 0 });
+        } finally {
+            await page.close();
+        }
+    });
+}

@@ -239,7 +239,7 @@ flowchart TD
 
 The seen flag is stored when the tour ends, by **Done**, the close button, Esc, or leaving the sheet. It is kept in the browser's `localStorage`, under `onboard-qs:<appId>:<sheetId>:<tourId>:v<version>`. Raising **Tour version** gives the tour a new key, so it starts by itself again for everyone. A tour started from the button is marked as seen when it ends, too. A tour starts by itself at most once per visit to the sheet. When more than one tour on a sheet would, the first to start runs and the others don't start on that visit.
 
-With **Remember "seen" for** set to _The whole app_, the key has `app` in place of the sheet ID, so a tour seen on one sheet doesn't start by itself on any other. That needs the same tour, with the same tour ID, on each sheet: linked copies of one master visualization, or objects copied from each other. [docs/CHANGELOG-RECIPE.md](docs/CHANGELOG-RECIPE.md) uses it for a "What's new" dialog that shows once per release.
+With **Remember "seen" for** set to _The whole app_, the key has `app` in place of the sheet ID, so a tour seen on one sheet doesn't start by itself on any other. That needs the same tour, with the same tour ID, on each sheet: linked copies of one master visualization, or objects copied from each other. A linked copy's tours are edited on the master item (**Master items**, select it, **Edit**, then **Edit Tours**); on the copy itself, **Edit Tours** shows them read-only. [docs/CHANGELOG-RECIPE.md](docs/CHANGELOG-RECIPE.md) uses it for a "What's new" dialog that shows once per release.
 
 #### Update expressions at each step
 
