@@ -1,5 +1,6 @@
 import { runTour } from './tour-runner';
 import { hasSeenTour } from './tour-storage';
+import { seenScopeId } from './seen-scope';
 import logger from '../util/logger';
 
 /**
@@ -100,7 +101,7 @@ export function handleAutoStart(tours, layout, context) {
         if (tour.showOnce !== false) {
             const seen = hasSeenTour(
                 context.appId,
-                context.sheetId,
+                seenScopeId(tour, context.sheetId),
                 tour.tourId,
                 tour.tourVersion || 1
             );

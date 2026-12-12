@@ -7,7 +7,12 @@
 /** @type {string[]} The tour IDs runTour() was called with, oldest first. */
 export const started = [];
 
-/** @type {Set<string>} Tours that count as seen, as `<tourId>:v<tourVersion>`. */
+/**
+ * Tours that count as seen, as `<sheetId>/<tourId>:v<tourVersion>`. For a tour
+ * remembered for the whole app, the sheet ID is 'app'.
+ *
+ * @type {Set<string>}
+ */
 export const seenTours = new Set();
 
 /**
@@ -25,13 +30,13 @@ export const runTour = async (tour) => {
  * Report whether a tour version counts as seen.
  *
  * @param {string} _appId - App ID.
- * @param {string} _sheetId - Sheet ID.
+ * @param {string} sheetId - Sheet ID, or 'app' for a tour remembered for the whole app.
  * @param {string} tourId - Tour ID.
  * @param {number} tourVersion - Tour version.
  * @returns {boolean} True if the test marked it as seen.
  */
-export const hasSeenTour = (_appId, _sheetId, tourId, tourVersion) =>
-    seenTours.has(`${tourId}:v${tourVersion}`);
+export const hasSeenTour = (_appId, sheetId, tourId, tourVersion) =>
+    seenTours.has(`${sheetId}/${tourId}:v${tourVersion}`);
 
 /** A logger that says nothing. */
 export default { debug() {}, info() {}, warn() {}, error() {} };
