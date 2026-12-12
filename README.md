@@ -319,7 +319,7 @@ The following per-tour properties are configured in both the **property panel** 
 | Stage padding        | Integer | `8`                        | Padding around the highlighted element, in px (expression-enabled)                                                                                       |
 | Stage border radius  | Integer | `5`                        | Border radius of the highlight cutout, in px (expression-enabled)                                                                                        |
 | Next button text     | String  | `Next`                     | Label for the “Next” navigation button (expression-enabled)                                                                                              |
-| Previous button text | String  | `Previous`                 | Label for the “Previous” navigation button (expression-enabled)                                                                                          |
+| Previous button text | String  | `Previous`                 | Label for the “Previous” navigation button (expression-enabled). Not shown when the tour has only one step to show                                       |
 | Done button text     | String  | `Done`                     | Label for the final step's navigation button (expression-enabled)                                                                                        |
 | Progress text        | String  | `{{current}} of {{total}}` | Progress counter in each popover. `{{current}}` becomes the step number and `{{total}}` the number of steps; each is filled in once (expression-enabled) |
 

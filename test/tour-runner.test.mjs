@@ -265,7 +265,7 @@ test('Next ends the tour when every later step has been hidden', async () => {
     assert.equal(last(), 'destroyed');
 });
 
-test('Previous with every earlier step hidden shows the step again, with Previous disabled', async () => {
+test('Previous with every earlier step hidden shows the step again, now without Previous', async () => {
     const sel = { months: false };
     await start(sel);
     await runner.clickNext();
@@ -276,7 +276,55 @@ test('Previous with every earlier step hidden shows the step again, with Previou
     await runner.clickPrevious();
     assert.equal(last().title, 'Sales');
     assert.equal(last().progress, '1 of 1');
+    // The only step left has no step to go back to
+    assert.equal(last().previousShown, false);
+});
+
+test('a tour with one step shows no Previous button, only Done', async () => {
+    await runner.runTour(
+        {
+            tourId: 'one',
+            tourName: 'What is new',
+            doneBtnText: 'Got it',
+            steps: [{ selectorType: 'none', popoverTitle: 'What is new in 2.2' }],
+        },
+        { sheetId: 'sheet1', objectId: 'obj1' }
+    );
+    assert.equal(last().title, 'What is new in 2.2');
+    assert.equal(last().nextButton, 'Got it');
+    assert.equal(last().previousShown, false);
+});
+
+test('a tour with several steps shows Previous on every step, disabled on the first', async () => {
+    await start({ months: false }, { reevaluate: false });
+    assert.equal(last().previousShown, true);
     assert.equal(last().previousDisabled, true);
+    await runner.clickNext();
+    assert.equal(last().previousShown, true);
+    assert.equal(last().previousDisabled, false);
+});
+
+test('a tour whose show conditions leave one step shows no Previous button', async () => {
+    // Steps 1 and 2 are hidden, 3 and 5 too with nothing selected: only Sales is left
+    await start({ hideEarly: true }, { reevaluate: false });
+    assert.equal(last().title, 'Sales');
+    assert.equal(last().progress, '1 of 1');
+    assert.equal(last().previousShown, false);
+});
+
+test('Previous comes back when a selection shows a second step during the tour', async () => {
+    const sel = { hideEarly: true };
+    await start(sel);
+    assert.equal(last().previousShown, false);
+    sel.extra = true;
+    runner.refreshRunningTour(layoutFor(sel));
+    assert.equal(last().title, 'Sales');
+    assert.equal(last().progress, '1 of 2');
+    assert.equal(last().previousShown, true);
+    await runner.clickNext();
+    assert.equal(last().title, 'Extra');
+    assert.equal(last().previousShown, true);
+    assert.equal(last().previousDisabled, false);
 });
 
 test('Previous stays put when the step shown has been hidden too', async () => {

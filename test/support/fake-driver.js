@@ -9,7 +9,8 @@
  *   the array it ends the tour.
  * - The progress text fills in the first {{current}} and {{total}}, the next
  *   button reads doneBtnText on the last step, and Previous is disabled on
- *   the first.
+ *   the first. Previous shows only when showButtons, read at each step, has
+ *   it; driver.js's default has it.
  *
  * Instead of drawing a popover, each step shown is pushed onto `shown`.
  */
@@ -56,6 +57,7 @@ function show(index) {
             .replace('{{total}}', `${steps.length}`),
         nextButton: steps[index + 1] ? config.nextBtnText : config.doneBtnText,
         previousDisabled: !steps[index - 1],
+        previousShown: (config.showButtons ?? ['next', 'previous', 'close']).includes('previous'),
     });
 }
 

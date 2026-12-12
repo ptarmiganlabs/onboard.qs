@@ -250,6 +250,19 @@ function numberOr(value, fallback) {
 }
 
 /**
+ * The buttons driver.js shows on a tour's popovers. A tour with one step to
+ * show leaves out Previous: there is no step to go back to, and the disabled
+ * button next to Done is clutter. Only the steps the show conditions leave
+ * are counted.
+ *
+ * @param {Array<object>} steps - driver.js steps.
+ * @returns {Array<string>} driver.js showButtons setting.
+ */
+function tourButtons(steps) {
+    return steps.length > 1 ? ['next', 'previous', 'close'] : ['next', 'close'];
+}
+
+/**
  * Build the driver.js button labels and progress text for a tour.
  *
  * @param {object} tourConfig - Tour configuration from layout.
@@ -440,14 +453,20 @@ export async function runTour(tourConfig, options = {}) {
      * Give driver.js steps built from the tour as it evaluates now, with its
      * button and progress texts. driver.js reads its steps array each time
      * it shows a step, so the step count, the Done label and the disabled
-     * Previous button follow. setSteps() would clear the running tour.
+     * Previous button follow. So does whether Previous shows at all, which
+     * depends on the step count. setSteps() would clear the running tour.
      *
      * @param {object} currentTour - The tour as it evaluates now.
      * @param {Array<object>} currentSteps - driver.js steps built from it.
      */
     const useSteps = (currentTour, currentSteps) => {
         steps = currentSteps;
-        driverObj.setConfig({ ...driverObj.getConfig(), ...getTourTexts(currentTour), steps });
+        driverObj.setConfig({
+            ...driverObj.getConfig(),
+            ...getTourTexts(currentTour),
+            showButtons: tourButtons(steps),
+            steps,
+        });
     };
 
     /**
@@ -593,7 +612,7 @@ export async function runTour(tourConfig, options = {}) {
         allowClose: true,
         allowKeyboardControl: tourConfig.allowKeyboard !== false,
         showProgress: tourConfig.showProgress !== false,
-        showButtons: ['next', 'previous', 'close'],
+        showButtons: tourButtons(steps),
         overlayColor: safeCssColor(tourConfig.overlayColor, 'rgba(0, 0, 0, 0.6)'),
         // A formula can give anything, so these are checked here rather than
         // trusted to the property panel's min and max
