@@ -203,15 +203,16 @@ test('the choice is kept when switching tours, and Save stores it', async (t) =>
  * properties have no tours, and its effective properties have the master's.
  *
  * @param {'layout'|'properties'} linkIn - Where the link to the master shows.
- * @param {boolean} [formulasFail] - Whether reading the effective properties fails.
+ * @param {'reads'|'fails'|'missing'} [effective] - Whether the effective properties are read,
+ *   reading them fails, or the model has no getEffectiveProperties().
  * @returns {Promise<void>} Resolves once the editor is open.
  */
-async function openLinkedEditor(linkIn, formulasFail = false) {
+async function openLinkedEditor(linkIn, effective = 'reads') {
     page = await browser.newPage();
     await page.setContent('<!DOCTYPE html><html><body></body></html>');
     await page.addScriptTag({ content: bundle });
     await page.evaluate(
-        async (linkIn, formulasFail) => {
+        async (linkIn, effective) => {
             window.saved = [];
             const master = [
                 {
@@ -240,11 +241,12 @@ async function openLinkedEditor(linkIn, formulasFail = false) {
                     ...(linkIn === 'properties' ? link : {}),
                 }),
                 getEffectiveProperties: async () => {
-                    if (formulasFail) throw new Error('Engine session closed');
+                    if (effective === 'fails') throw new Error('Engine session closed');
                     return { tours: JSON.parse(JSON.stringify(stored)) };
                 },
                 setProperties: async (props) => window.saved.push(props),
             };
+            if (effective === 'missing') delete model.getEffectiveProperties;
             await window.onboardEditor.openTourEditor({
                 layout: {
                     qInfo: { qId: 'copy1' },
@@ -257,7 +259,7 @@ async function openLinkedEditor(linkIn, formulasFail = false) {
             });
         },
         linkIn,
-        formulasFail
+        effective
     );
 }
 
@@ -353,22 +355,24 @@ for (const linkIn of ['layout', 'properties']) {
     });
 }
 
-test("a linked copy whose formulas can't be read says so, and offers no Export (#375)", async (t) => {
-    if (unavailable) return t.skip(unavailable);
-    await openLinkedEditor('layout', true);
-    try {
-        const shown = await page.evaluate(() => ({
-            notice: document.querySelector('.onboard-qs-editor__linked-notice').textContent,
-            header: [...document.querySelectorAll('.onboard-qs-editor__header-actions button')].map(
-                (b) => b.textContent.trim()
-            ),
-        }));
-        assert.match(shown.notice, /couldn't be read/);
-        assert.deepEqual(shown.header, ['Close']);
-    } finally {
-        await page.close();
-    }
-});
+for (const effective of ['fails', 'missing']) {
+    test(`a linked copy whose formulas can't be read says so, and offers no Export (getEffectiveProperties ${effective}, #375)`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        await openLinkedEditor('layout', effective);
+        try {
+            const shown = await page.evaluate(() => ({
+                notice: document.querySelector('.onboard-qs-editor__linked-notice').textContent,
+                header: [
+                    ...document.querySelectorAll('.onboard-qs-editor__header-actions button'),
+                ].map((b) => b.textContent.trim()),
+            }));
+            assert.match(shown.notice, /couldn't be read/);
+            assert.deepEqual(shown.header, ['Close']);
+        } finally {
+            await page.close();
+        }
+    });
+}
 
 test('Save refuses a linked copy, whether the link is in its layout, its properties or the editor (#375)', async (t) => {
     if (unavailable) return t.skip(unavailable);
@@ -384,8 +388,13 @@ test('Save refuses a linked copy, whether the link is in its layout, its propert
                     getProperties: async () => ({ ...props }),
                     setProperties: async (p) => writes.push(p),
                 };
-                await window.onboardEditor.saveToModel(model, layout, tours, readOnly);
-                return writes.length;
+                const result = await window.onboardEditor.saveToModel(
+                    model,
+                    layout,
+                    tours,
+                    readOnly
+                );
+                return `${result}:${writes.length}`;
             };
             return {
                 layout: await run({ layout: { qExtendsId: 'm1' } }),
@@ -394,8 +403,68 @@ test('Save refuses a linked copy, whether the link is in its layout, its propert
                 plain: await run({}),
             };
         });
-        assert.deepEqual(saved, { layout: 0, properties: 0, editor: 0, plain: 1 });
+        assert.deepEqual(saved, {
+            layout: 'linked:0',
+            properties: 'linked:0',
+            editor: 'linked:0',
+            plain: 'saved:1',
+        });
     } finally {
         await page.close();
     }
 });
+
+for (const why of ['linked', 'failed']) {
+    test(`when Save doesn't save (${why}), the editor stays open with the edits and says why`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        page = await browser.newPage();
+        await page.setContent('<!DOCTYPE html><html><body></body></html>');
+        await page.addScriptTag({ content: bundle });
+        try {
+            await page.evaluate(async (why) => {
+                // The link shows only in the properties, and reading them
+                // fails when the editor opens, so it opens editable
+                let reads = 0;
+                const model = {
+                    getProperties: async () => {
+                        reads += 1;
+                        if (reads === 1) throw new Error('Engine busy');
+                        return why === 'linked' ? { qExtendsId: 'master1' } : {};
+                    },
+                    setProperties: async () => {
+                        throw new Error('Engine session closed');
+                    },
+                };
+                await window.onboardEditor.openTourEditor({
+                    layout: {
+                        qInfo: { qId: 'obj1' },
+                        tours: [{ tourId: 'news', tourName: 'News', steps: [] }],
+                    },
+                    model,
+                    app: {},
+                    sheetObjects: [],
+                });
+            }, why);
+            await page.evaluate(() => {
+                const name = document.querySelector('.onboard-qs-editor__tour-name-input');
+                name.value = 'Renamed';
+                name.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+            await page.click('.onboard-qs-editor__save');
+            await page.waitForSelector('.onboard-qs-editor__save-error');
+            const after = await page.evaluate(() => ({
+                open: !!document.getElementById('onboard-qs-editor-overlay'),
+                name: document.querySelector('.onboard-qs-editor__tour-name-input').value,
+                message: document.querySelector('.onboard-qs-editor__save-error').textContent,
+            }));
+            assert.equal(after.open, true);
+            assert.equal(after.name, 'Renamed');
+            assert.match(
+                after.message,
+                why === 'linked' ? /linked to a master item/ : /try Save again/
+            );
+        } finally {
+            await page.close();
+        }
+    });
+}

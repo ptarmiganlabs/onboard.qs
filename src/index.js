@@ -199,6 +199,8 @@ export default function supernova(galaxy) {
                 // copy on a sheet would need edit rights the viewer may not have.
                 if (needsUpdate && !layout.qExtendsId) {
                     model.getProperties().then((props) => {
+                        // The link may show only in the properties
+                        if (props.qExtendsId) return;
                         props.tours = tours;
                         model.setProperties(props);
                     });

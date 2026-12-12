@@ -692,9 +692,25 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
 
     // Attach top-level listeners
     // Save button
+    // When the tours weren't saved, the editor stays open, with the edits, and
+    // says why.
     overlay.querySelector('.onboard-qs-editor__save')?.addEventListener('click', async () => {
-        await saveToModel(model, layout, tours, readOnly);
-        closeEditor();
+        const result = await saveToModel(model, layout, tours, readOnly);
+        if (result === 'saved') {
+            closeEditor();
+            return;
+        }
+        let message = overlay.querySelector('.onboard-qs-editor__save-error');
+        if (!message) {
+            message = document.createElement('div');
+            message.className = 'onboard-qs-editor__save-error';
+            message.setAttribute('role', 'alert');
+            overlay.querySelector('.onboard-qs-editor__header').after(message);
+        }
+        message.textContent =
+            result === 'linked'
+                ? 'Not saved: this object is linked to a master item. Edit its tours on the master item, in Master items.'
+                : "Not saved: the tours couldn't be written to the object. Your changes are still here; try Save again.";
     });
 
     // -- Dirty check helper --
@@ -795,18 +811,19 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
  * @param {object} layout - Current layout.
  * @param {Array} tours - Modified tours array.
  * @param {boolean} [readOnly] - Whether the editor showed the tours read-only, as a linked copy's.
+ * @returns {Promise<'saved'|'linked'|'failed'>} Whether the tours were saved, or why not.
  */
 export async function saveToModel(model, layout, tours, readOnly = false) {
     const linkedWarning = 'Tours not saved: the object is linked to a master item (#375)';
     if (readOnly || layout.qExtendsId) {
         logger.warn(linkedWarning);
-        return;
+        return 'linked';
     }
     try {
         const props = await model.getProperties();
         if (props.qExtendsId) {
             logger.warn(linkedWarning);
-            return;
+            return 'linked';
         }
 
         // Deep-clone to avoid mutating the editor's in-memory data,
@@ -847,8 +864,10 @@ export async function saveToModel(model, layout, tours, readOnly = false) {
         }
         await model.setProperties(props);
         logger.info('Tours saved to model');
+        return 'saved';
     } catch (e) {
         logger.error('Failed to save tours:', e);
+        return 'failed';
     }
 }
 
