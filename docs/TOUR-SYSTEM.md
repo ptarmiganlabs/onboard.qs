@@ -546,13 +546,13 @@ The extension configures driver.js with the following settings. Some are configu
 
 ### Fixed (not user-configurable)
 
-| Setting        | Value                           | Notes                                   |
-| -------------- | ------------------------------- | --------------------------------------- |
-| `animate`      | `true`                          | Smooth transitions between steps        |
-| `smoothScroll` | `true`                          | Scrolls to off-screen elements          |
-| `allowClose`   | `true`                          | User can always dismiss the tour        |
-| `popoverClass` | `'onboard-qs-popover'`          | Custom CSS class for Qlik Sense styling |
-| `showButtons`  | `['next', 'previous', 'close']` | All navigation buttons shown            |
+| Setting        | Value                                                 | Notes                                                                  |
+| -------------- | ----------------------------------------------------- | ---------------------------------------------------------------------- |
+| `animate`      | `true`                                                | Smooth transitions between steps                                       |
+| `smoothScroll` | `true`                                                | Scrolls to off-screen elements                                         |
+| `allowClose`   | `true`                                                | User can always dismiss the tour                                       |
+| `popoverClass` | `'onboard-qs-popover onboard-qs-popover--<objectId>'` | Custom CSS class for Qlik Sense styling, plus the object's theme class |
+| `showButtons`  | `['next', 'previous', 'close']`                       | All navigation buttons shown                                           |
 
 ### CSS theming
 
@@ -560,7 +560,7 @@ All visual styling is driven by **CSS custom properties** (variables) generated 
 
 1. `resolveTheme(layout)` merges the selected preset's defaults with any per-property overrides from the layout.
 2. The resulting CSS variable map is applied to the widget container via `applyThemeToElement()`.
-3. For driver.js popovers (attached to `document.body`), `buildPopoverThemeCSS()` generates scoped CSS injected via `injectThemeStyle()`.
+3. For driver.js popovers (attached to `document.body`), `injectPopoverTheme()` writes each object's variables to a `<style>` element of its own, scoped to `.onboard-qs-popover.onboard-qs-popover--<objectId>` (the class comes from `popoverThemeClass()`). The object's tours put that class on their dialogs, so each tour uses its own object's theme even with several Onboard.qs objects on one sheet. A dialog without the class gets only `style.css`'s fallback values.
 
 Four built-in presets are available: **Default**, **The Lean Green Machine**, **Corporate Blue**, and **Corporate Gold**. Each preset defines a complete set of colors, font sizes, border radii, and font family. Individual overrides (via color pickers and text inputs in the property panel) take precedence over the preset.
 

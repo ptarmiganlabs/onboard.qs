@@ -17,7 +17,7 @@ import { closeTourForSheet, refreshRunningTour } from './tour/tour-runner';
 import { registerToolbarTours, unregisterToolbarTours } from './ui/toolbar-injector';
 import { detectPlatform, detectPlatformType, getPlatformAdapter } from './platform/index';
 import { generateUUID } from './util/uuid';
-import { resolveTheme, buildPopoverThemeCSS, injectThemeStyle } from './theme/resolve';
+import { resolveTheme, injectPopoverTheme } from './theme/resolve';
 import logger, { PACKAGE_VERSION, BUILD_DATE } from './util/logger';
 import { extensionState } from './util/extension-state';
 import { buildTabContainerMap } from './util/tab-switcher';
@@ -225,10 +225,11 @@ export default function supernova(galaxy) {
             useEffect(() => {
                 if (!element) return;
 
-                // Inject/update popover theme CSS (popovers are appended to document.body)
+                // Inject/update this object's popover theme CSS (popovers are
+                // appended to document.body). It is scoped to the object's own
+                // class, which its tours put on their dialogs (#319).
                 const cssVars = resolveTheme(layout);
-                const popoverCSS = buildPopoverThemeCSS(cssVars);
-                injectThemeStyle(popoverCSS, 'onboard-qs-popover-theme');
+                injectPopoverTheme(layout.qInfo.qId, cssVars);
 
                 if (isEditMode) {
                     // Edit mode: show placeholder with "Edit Tours" button.

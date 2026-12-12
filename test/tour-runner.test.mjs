@@ -835,3 +835,82 @@ test('a tour is marked as seen for its sheet, or for the whole app when it is re
         assert.deepEqual(runner.seen.at(-1), ['app1', place, tourConfig.tourId, 3]);
     }
 });
+
+test("a tour's dialogs get its object's theme class, and only with an object", async () => {
+    const twoSteps = {
+        tourId: 'themed',
+        tourName: 'Themed',
+        steps: [
+            { selectorType: 'none', popoverTitle: 'First', dialogSize: 'small' },
+            { selectorType: 'none', popoverTitle: 'Second' },
+        ],
+    };
+    /**
+     * The popover classes of the tour and of each of its steps.
+     *
+     * @returns {string[]} The tour's class, then each step's.
+     */
+    const classes = () => [
+        runner.currentConfig().popoverClass,
+        ...runner.currentConfig().steps.map((step) => step.popover.popoverClass),
+    ];
+
+    await runner.runTour(twoSteps, { appId: 'app1', sheetId: 'sheet1', objectId: 'obj:1' });
+    assert.deepEqual(classes(), [
+        'onboard-qs-popover onboard-qs-popover--obj_3a_1',
+        'onboard-qs-popover onboard-qs-popover--obj_3a_1 onboard-qs-dialog-small',
+        'onboard-qs-popover onboard-qs-popover--obj_3a_1 onboard-qs-dialog-medium',
+    ]);
+    // Steps built again at a move keep it, with the tour's expressions updated at each step
+    runner.reset();
+    await runner.runTour(
+        { ...twoSteps, reevaluateEachStep: true },
+        {
+            appId: 'app1',
+            sheetId: 'sheet1',
+            objectId: 'obj:1',
+            getLayout: async () => ({ tours: [{ ...twoSteps, reevaluateEachStep: true }] }),
+        }
+    );
+    await runner.clickNext();
+    assert.ok(
+        classes().every((c) => c.includes('onboard-qs-popover--obj_3a_1')),
+        classes().join(' | ')
+    );
+
+    runner.reset();
+    await runner.runTour(twoSteps, { appId: 'app1', sheetId: 'sheet1' });
+    assert.deepEqual(classes(), [
+        'onboard-qs-popover',
+        'onboard-qs-popover onboard-qs-dialog-small',
+        'onboard-qs-popover onboard-qs-dialog-medium',
+    ]);
+});
+
+test('object IDs that differ only in other characters get different theme classes', async () => {
+    const tour = { tourId: 'c', tourName: 'C', steps: [{ selectorType: 'none' }] };
+    const classes = [];
+    for (const objectId of ['obj:1', 'obj_1', 'obj.1']) {
+        runner.reset();
+        await runner.runTour(tour, { appId: 'app1', sheetId: 'sheet1', objectId });
+        classes.push(runner.currentConfig().popoverClass);
+    }
+    assert.deepEqual(classes, [
+        'onboard-qs-popover onboard-qs-popover--obj_3a_1',
+        'onboard-qs-popover onboard-qs-popover--obj_5f_1',
+        'onboard-qs-popover onboard-qs-popover--obj_2e_1',
+    ]);
+});
+
+test("the editor's preview of a step gets its object's theme class", () => {
+    runner.highlightStep(
+        { selectorType: 'none', popoverTitle: 'Preview' },
+        'client-managed',
+        undefined,
+        'objA'
+    );
+    assert.equal(
+        runner.currentConfig().popoverClass,
+        'onboard-qs-popover onboard-qs-popover--objA onboard-qs-dialog-medium'
+    );
+});

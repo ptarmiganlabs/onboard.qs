@@ -135,6 +135,26 @@ export function applyThemeToElement(element, cssVars) {
 }
 
 /**
+ * The class that gives an Onboard.qs object's tour dialogs its theme (#319).
+ *
+ * Every object writes its theme to a style element of its own, scoped to
+ * this class, and its tours put the class on their dialogs. With one style
+ * for the whole page, every tour used the theme of the object that had
+ * rendered last.
+ *
+ * @param {string} objectId - ID of the Onboard.qs object.
+ * @returns {string} The class name. Anything but letters, digits and `-` is written as `_`,
+ *   its code point in hex and `_` again, so two different IDs never share a class.
+ */
+export function popoverThemeClass(objectId) {
+    const safe = String(objectId).replace(
+        /[^A-Za-z0-9-]/gu,
+        (c) => `_${c.codePointAt(0).toString(16)}_`
+    );
+    return `onboard-qs-popover--${safe}`;
+}
+
+/**
  * Generate a <style> block string scoping CSS variables to a given selector.
  * Used for popover theming (popovers are appended to document.body).
  *
@@ -163,4 +183,19 @@ export function injectThemeStyle(cssText, id) {
         document.head.appendChild(styleEl);
     }
     styleEl.textContent = cssText;
+}
+
+/**
+ * Write an Onboard.qs object's popover theme to its own style element, scoped
+ * to its popoverThemeClass(), which its tours put on their dialogs (#319).
+ *
+ * @param {string} objectId - ID of the Onboard.qs object.
+ * @param {object} cssVars - Map of CSS variable name → value from resolveTheme().
+ */
+export function injectPopoverTheme(objectId, cssVars) {
+    const themeClass = popoverThemeClass(objectId);
+    injectThemeStyle(
+        buildPopoverThemeCSS(cssVars, `.onboard-qs-popover.${themeClass}`),
+        themeClass
+    );
 }
