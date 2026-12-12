@@ -121,7 +121,7 @@ flowchart TD
     P --> V["validateImportData()
 — structural type checks"]
     V --> S["sanitizeImportData()
-— stripHtml() on:
+— htmlToPlainText() on:
 tourName, popoverTitle,
 button texts, overlayColor,
 customCssSelector"]
@@ -145,7 +145,11 @@ customCssSelector"]
 | --------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------- |
 | `tourName`, `nextBtnText`, `prevBtnText`, `doneBtnText`, `progressText`, `overlayColor` | `popoverTitle`, `customCssSelector` | `popoverDescription` (sanitised at render time via `markdownToHtml`) |
 
-Values that start with `=` are Qlik expressions and are imported unchanged. `stripHtml()` returns serialised HTML, so it would turn `&`, Qlik's string operator, into `&amp;` and break the expression. What an expression evaluates to goes through the render-time protection in the table above, as it does when the expression is typed into the property panel.
+The fields go through `htmlToPlainText()`, which removes every tag and attribute with DOMPurify and returns the text, with `<`, `>` and `&` as written (#321). `stripHtml()` would store them as `&lt;`, `&gt;` and `&amp;`, and the tour menus, which set names with `textContent`, would show those entities. An imported value can therefore hold the same characters as one typed into the property panel, and it gets the same render-time protection in the table above: `stripHtml()` before `innerHTML`, `escapeHtml()` in the editor, `textContent` in the menus.
+
+Removing tags means a `<` directly followed by a letter is read as the start of a tag, and the text up to the next `>`, or to the end, is dropped: `Actual<Budget` is imported as `Actual`. A `<` followed by a space or a digit, as in `Margin < 30%`, is kept.
+
+Values that start with `=` are Qlik expressions and are imported unchanged. Removing tags would cut an expression such as `a<b`. What an expression evaluates to goes through the render-time protection too, as it does when the expression is typed into the property panel.
 
 **Export** files are plain JSON with no signing or encryption. See [Remaining risks — Export integrity](#export-file-integrity).
 

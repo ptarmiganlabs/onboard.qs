@@ -27,15 +27,39 @@
 import DOMPurify from 'dompurify';
 
 /**
- * Strip all HTML tags and attributes from a string, returning plain text.
+ * Strip all HTML tags and attributes from a string, for setting as HTML.
  * Uses DOMPurify with an empty allowlist for robust sanitization.
  *
+ * The result is serialised HTML: in a string that contains a `<`, the
+ * characters `&`, `<` and `>` come back as `&amp;`, `&lt;` and `&gt;`. That
+ * is right for innerHTML, as driver.js uses for titles and buttons. For a
+ * value to store or set as text, use htmlToPlainText().
+ *
  * @param {string} text - Potentially unsafe string.
- * @returns {string} Plain text with all HTML removed.
+ * @returns {string} HTML with all tags and attributes removed.
  */
 export function stripHtml(text) {
     if (!text) return '';
     return DOMPurify.sanitize(text, { ALLOWED_TAGS: [], ALLOWED_ATTR: [] });
+}
+
+/**
+ * Strip all HTML tags and attributes from a string, returning the text a
+ * reader sees: `Sales <b>up</b> > 5%` becomes `Sales up > 5%`, not
+ * `Sales up &gt; 5%` (#321). The result can contain `<`, `>` and `&`, so set
+ * it as text, or escape it before using it as HTML.
+ *
+ * A string without a `<` holds no HTML and comes back unchanged, entities
+ * included, as it does from stripHtml().
+ *
+ * @param {string} text - Potentially unsafe string.
+ * @returns {string} Plain text with all HTML removed.
+ */
+export function htmlToPlainText(text) {
+    if (!text) return '';
+    if (!text.includes('<')) return text;
+    return DOMPurify.sanitize(text, { ALLOWED_TAGS: [], ALLOWED_ATTR: [], RETURN_DOM: true })
+        .textContent;
 }
 
 // The block-level tag names CommonMark 0.31.2 lists for HTML blocks
