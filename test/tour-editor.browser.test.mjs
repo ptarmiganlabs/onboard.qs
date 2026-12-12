@@ -37,6 +37,7 @@ before(async () => {
             contents: [
                 `export { openTourEditor, saveToModel } from ${JSON.stringify(editorPath)};`,
                 `export { wrapExpressions } from ${JSON.stringify(path.join(root, 'src', 'util', 'expressions.js'))};`,
+                `export { setTextLanguage } from ${JSON.stringify(path.join(root, 'src', 'util', 'default-texts.js'))};`,
             ].join('\n'),
             resolveDir: root,
         },
@@ -463,6 +464,62 @@ for (const why of ['linked', 'failed']) {
                 after.message,
                 why === 'linked' ? /linked to a master item/ : /try Save again/
             );
+        } finally {
+            await page.close();
+        }
+    });
+}
+
+for (const [locale, expected] of [
+    ['sv-SE', ['Nästa', 'Föregående', 'Klar', '{{current}} av {{total}}']],
+    ['pt-BR', ['Next', 'Previous', 'Done', '{{current}} of {{total}}']],
+]) {
+    test(`a new tour starts with its texts in the Sense UI language, and an empty text shows it too (${locale}, #382)`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        page = await browser.newPage();
+        await page.setContent('<!DOCTYPE html><html><body></body></html>');
+        await page.addScriptTag({ content: bundle });
+        try {
+            await page.evaluate(async (locale) => {
+                window.onboardEditor.setTextLanguage(locale);
+                window.saved = [];
+                const model = {
+                    getProperties: async () => ({ qInfo: { qId: 'obj1' } }),
+                    setProperties: async (props) => window.saved.push(props),
+                };
+                await window.onboardEditor.openTourEditor({
+                    // A tour saved without its texts, as before they existed
+                    layout: {
+                        qInfo: { qId: 'obj1' },
+                        tours: [{ tourId: 'old', tourName: 'Old', steps: [] }],
+                    },
+                    model,
+                    app: {},
+                    sheetObjects: [],
+                });
+            }, locale);
+            const fields = () =>
+                page.evaluate(() =>
+                    [
+                        '.onboard-qs-editor__tour-next-btn',
+                        '.onboard-qs-editor__tour-prev-btn',
+                        '.onboard-qs-editor__tour-done-btn',
+                        '.onboard-qs-editor__tour-progress-text',
+                    ].map((selector) => document.querySelector(selector).value)
+                );
+            assert.deepEqual(await fields(), expected);
+
+            await page.click('.onboard-qs-editor__add-tour');
+            assert.deepEqual(await fields(), expected);
+            await page.click('.onboard-qs-editor__save');
+            const tours = await page.evaluate(() => window.saved[0].tours);
+            const added = tours[1];
+            assert.deepEqual(
+                [added.nextBtnText, added.prevBtnText, added.doneBtnText, added.progressText],
+                expected
+            );
+            // The old tour's empty texts stay empty
+            assert.equal(tours[0].nextBtnText, undefined);
         } finally {
             await page.close();
         }

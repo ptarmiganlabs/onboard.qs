@@ -1,4 +1,5 @@
 import { LUI_ICON_OPTIONS } from './lui-icons';
+import { defaultTexts } from '../util/default-texts';
 
 /**
  * Widget Appearance property panel section.
@@ -9,6 +10,7 @@ import { LUI_ICON_OPTIONS } from './lui-icons';
  * @returns {object} Property panel section definition.
  */
 export function widgetSection() {
+    const texts = defaultTexts();
     return {
         type: 'items',
         label: 'Widget Appearance',
@@ -28,7 +30,7 @@ export function widgetSection() {
                 ref: 'widget.buttonText',
                 type: 'string',
                 label: 'Button text',
-                defaultValue: 'Start Tour',
+                defaultValue: texts.startTour,
                 expression: 'optional',
                 /**
                  * Determine visibility of this property panel item.
@@ -232,7 +234,7 @@ export function widgetSection() {
                 ref: 'widget.toolbarButtonText',
                 type: 'string',
                 label: 'Toolbar button text',
-                defaultValue: 'Start Tour',
+                defaultValue: texts.startTour,
                 expression: 'optional',
                 /**
                  * Determine visibility of this property panel item.

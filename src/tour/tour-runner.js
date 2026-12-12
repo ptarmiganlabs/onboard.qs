@@ -9,6 +9,7 @@ import { isVisible } from '../util/visibility';
 import { getTabInfo, ensureTabVisibleSync, ensureTabVisible } from '../util/tab-switcher';
 import { extensionState } from '../util/extension-state';
 import { getDialogSize } from '../util/dialog-size';
+import { defaultTexts } from '../util/default-texts';
 import { isValidCssSelector } from '../util/css-selector';
 
 /**
@@ -274,16 +275,19 @@ function tourButtons(steps) {
 /**
  * Build the driver.js button labels and progress text for a tour.
  *
+ * A text the tour has none of comes in the Sense UI language (#382).
+ *
  * @param {object} tourConfig - Tour configuration from layout.
  *
  * @returns {{progressText: string, nextBtnText: string, prevBtnText: string, doneBtnText: string}} driver.js text settings.
  */
 function getTourTexts(tourConfig) {
+    const texts = defaultTexts();
     return {
-        progressText: stripHtml(tourConfig.progressText || '{{current}} of {{total}}'),
-        nextBtnText: stripHtml(tourConfig.nextBtnText || 'Next'),
-        prevBtnText: stripHtml(tourConfig.prevBtnText || 'Previous'),
-        doneBtnText: stripHtml(tourConfig.doneBtnText || 'Done'),
+        progressText: stripHtml(tourConfig.progressText || texts.progress),
+        nextBtnText: stripHtml(tourConfig.nextBtnText || texts.next),
+        prevBtnText: stripHtml(tourConfig.prevBtnText || texts.previous),
+        doneBtnText: stripHtml(tourConfig.doneBtnText || texts.done),
     };
 }
 

@@ -315,6 +315,8 @@ When **Custom** is selected, two additional fields appear: **Custom width (px)**
 
 ### Tour Overlay & Navigation
 
+The button and progress texts, and the start buttons' **Button text** and **Toolbar button text**, start in the language of the developer's Sense UI when the object or tour is created: English, Swedish, German, French or Spanish, and English for any other language. A text left empty shows in the viewer's Sense UI language. The tables give the English defaults.
+
 The following per-tour properties are configured in both the **property panel** and the **tour editor modal**. They control the driver.js overlay, the navigation buttons and the progress counter. Each of them takes an expression in both places, so one tour can switch language with a variable, or change its overlay with the selections:
 
 | Property             | Type    | Default                    | Description                                                                                                                                              |

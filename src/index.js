@@ -9,7 +9,7 @@ import {
     useOptions,
 } from '@nebula.js/stardust';
 import ext from './ext/index';
-import definition from './object-properties';
+import initialProperties from './object-properties';
 import { renderWidget, renderEditPlaceholder, openAboutModal } from './ui/widget-renderer';
 import { openTourEditorFor } from './ui/tour-editor';
 import { endAutoStartVisit } from './tour/tour-helpers';
@@ -17,6 +17,7 @@ import { closeTourForSheet, refreshRunningTour } from './tour/tour-runner';
 import { registerToolbarTours, unregisterToolbarTours } from './ui/toolbar-injector';
 import { detectPlatform, detectPlatformType, getPlatformAdapter } from './platform/index';
 import { generateUUID } from './util/uuid';
+import { setTextLanguage } from './util/default-texts';
 import { resolveTheme, injectPopoverTheme } from './theme/resolve';
 import logger, { PACKAGE_VERSION, BUILD_DATE } from './util/logger';
 import { extensionState } from './util/extension-state';
@@ -86,9 +87,11 @@ function subscribeContextMenuObserver(callback) {
  * @returns {object} Supernova definition.
  */
 export default function supernova(galaxy) {
+    // New objects and tours start with texts in the Sense UI language (#382)
+    setTextLanguage(galaxy?.translator?.language?.());
     return {
         qae: {
-            properties: definition,
+            properties: initialProperties(),
             data: {
                 targets: [],
             },

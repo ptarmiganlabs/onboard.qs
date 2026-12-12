@@ -95,6 +95,7 @@ onboard.qs/
     │   └── markdown-toolbar.js # Tabbed Write/Preview Markdown editor
     └── util/
         ├── css-selector.js   # Checks for step CSS selectors
+        ├── default-texts.js  # Default button texts per Sense UI language
         ├── dialog-size.js    # Dialog-size presets for steps
         ├── expressions.js    # Qlik expression values (=expr ↔ qStringExpression)
         ├── extension-state.js # Shared state (model and app refs, tabContainerMap)

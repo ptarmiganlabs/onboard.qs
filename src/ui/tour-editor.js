@@ -7,6 +7,7 @@ import { createTabbedMarkdownEditor } from './markdown-toolbar';
 import { confirmDiscardChanges } from './confirm-discard';
 import { DIALOG_SIZE_OPTIONS, getDialogSize } from '../util/dialog-size';
 import { wrapExpressions, overlayExpressions, readNumberOrFormula } from '../util/expressions';
+import { defaultTexts, newTourTexts } from '../util/default-texts';
 import { isInvalidSelectorText } from '../util/css-selector';
 import {
     SEEN_SCOPE_APP,
@@ -234,10 +235,8 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
                     overlayOpacity: 60,
                     stagePadding: 8,
                     stageRadius: 5,
-                    nextBtnText: 'Next',
-                    prevBtnText: 'Previous',
-                    doneBtnText: 'Done',
-                    progressText: '{{current}} of {{total}}',
+                    // In the Sense UI language (#382)
+                    ...newTourTexts(),
                     steps: [],
                 });
                 selectedTourIndex = tours.length - 1;
@@ -1102,6 +1101,8 @@ function buildDialogSizeOptionsHtml(step) {
  * @returns {string} HTML string for the detail panel.
  */
 function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
+    // An empty text shows the one a running tour falls back to (#382)
+    const texts = defaultTexts();
     if (!tour) {
         return `
             <div class="onboard-qs-editor__panel onboard-qs-editor__panel--detail">
@@ -1295,22 +1296,22 @@ function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
                     <label class="onboard-qs-editor__field">
                         <span>Next button text ${infoIcon('Label shown on the Next button in the popover.')}</span>
                         <input type="text" class="onboard-qs-editor__input onboard-qs-editor__tour-next-btn"
-                               value="${escapeAttr(tour.nextBtnText || 'Next')}" />
+                               value="${escapeAttr(tour.nextBtnText || texts.next)}" />
                     </label>
                     <label class="onboard-qs-editor__field">
                         <span>Previous button text ${infoIcon('Label shown on the Previous button in the popover.')}</span>
                         <input type="text" class="onboard-qs-editor__input onboard-qs-editor__tour-prev-btn"
-                               value="${escapeAttr(tour.prevBtnText || 'Previous')}" />
+                               value="${escapeAttr(tour.prevBtnText || texts.previous)}" />
                     </label>
                     <label class="onboard-qs-editor__field">
                         <span>Done button text ${infoIcon('Label shown on the final step button to finish the tour.')}</span>
                         <input type="text" class="onboard-qs-editor__input onboard-qs-editor__tour-done-btn"
-                               value="${escapeAttr(tour.doneBtnText || 'Done')}" />
+                               value="${escapeAttr(tour.doneBtnText || texts.done)}" />
                     </label>
                     <label class="onboard-qs-editor__field">
                         <span>Progress text ${infoIcon('Progress counter shown in each popover. {{current}} becomes the step number and {{total}} the number of steps; each is filled in once. Supports expressions starting with =.')}</span>
                         <input type="text" class="onboard-qs-editor__input onboard-qs-editor__tour-progress-text"
-                               value="${escapeAttr(tour.progressText || '{{current}} of {{total}}')}" />
+                               value="${escapeAttr(tour.progressText || texts.progress)}" />
                     </label>
                 </div>
         `;

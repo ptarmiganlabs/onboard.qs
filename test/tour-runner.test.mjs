@@ -23,6 +23,7 @@ const root = path.resolve(here, '..');
 const runnerPath = path.join(root, 'src', 'tour', 'tour-runner.js');
 const helpersPath = path.join(root, 'src', 'tour', 'tour-helpers.js');
 const statePath = path.join(root, 'src', 'util', 'extension-state.js');
+const textsPath = path.join(root, 'src', 'util', 'default-texts.js');
 const stubsPath = path.join(here, 'support', 'stubs.js');
 const fakeDriverPath = path.join(here, 'support', 'fake-driver.js');
 const stubbedImports = [
@@ -46,6 +47,7 @@ before(async () => {
                 `export { runTour, refreshRunningTour, highlightStep } from ${JSON.stringify(runnerPath)};`,
                 `export { startTour } from ${JSON.stringify(helpersPath)};`,
                 `export { extensionState } from ${JSON.stringify(statePath)};`,
+                `export { setTextLanguage } from ${JSON.stringify(textsPath)};`,
                 `export * from ${JSON.stringify(fakeDriverPath)};`,
                 `export { default as logger, seen } from ${JSON.stringify(stubsPath)};`,
             ].join('\n'),
@@ -293,6 +295,31 @@ test('a tour with one step shows no Previous button, only Done', async () => {
     assert.equal(last().title, 'What is new in 2.2');
     assert.equal(last().nextButton, 'Got it');
     assert.equal(last().previousShown, false);
+});
+
+test('a tour without its own texts shows them in the Sense UI language (#382)', async () => {
+    runner.setTextLanguage('sv-SE');
+    try {
+        await runner.runTour(
+            {
+                tourId: 'plain',
+                tourName: 'Plain',
+                steps: [
+                    { selectorType: 'none', popoverTitle: 'One' },
+                    { selectorType: 'none', popoverTitle: 'Two' },
+                ],
+            },
+            { sheetId: 'sheet1', objectId: 'obj1' }
+        );
+        const config = runner.currentConfig();
+        assert.deepEqual(
+            [config.nextBtnText, config.prevBtnText, config.doneBtnText, config.progressText],
+            ['Nästa', 'Föregående', 'Klar', '{{current}} av {{total}}']
+        );
+        assert.equal(last().nextButton, 'Nästa');
+    } finally {
+        runner.setTextLanguage('en');
+    }
 });
 
 test('a tour with several steps shows Previous on every step, disabled on the first', async () => {

@@ -20,6 +20,7 @@ import { startTour } from '../tour/tour-helpers';
 import { resolveTheme } from '../theme/resolve';
 import { isVisible } from '../util/visibility';
 import { sanitizeIconName } from '../util/sanitize';
+import { defaultTexts } from '../util/default-texts';
 import logger from '../util/logger';
 
 /**
@@ -203,7 +204,7 @@ function injectToolbarButton(adapter, platform, appId) {
     const firstEntry = tourRegistry.values().next().value;
     const layout = firstEntry ? firstEntry.layout : {};
     const widgetConfig = layout.widget || {};
-    const buttonText = widgetConfig.toolbarButtonText || 'Start Tour';
+    const buttonText = widgetConfig.toolbarButtonText || defaultTexts().startTour;
     const buttonIcon = sanitizeIconName(widgetConfig.buttonIcon || '');
     const buttonIconPosition = widgetConfig.buttonIconPosition || 'left';
     const cssVars = resolveTheme(layout);

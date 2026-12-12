@@ -55,6 +55,7 @@ graph TD
             VI[util/visibility.js]
             CS[util/css-selector.js]
             DS[util/dialog-size.js]
+            DT[util/default-texts.js]
             SA[util/sanitize.js]
             XS[util/extension-state.js<br/>Shared State]
             TB[util/tab-switcher.js<br/>Tab Container Support]
@@ -154,6 +155,7 @@ Each arrow is an import. The map shows the main ones only: it leaves out most im
 | `ui/markdown-editor-dialog.js` | The larger Markdown editor that the property panel's **Edit in Markdown editor** button opens for a step description.                                                                                                                                                                                                           |
 | `ui/markdown-toolbar.js`       | Tabbed Write / Preview Markdown editor with a formatting toolbar, shared by the tour editor and the Markdown editor dialog.                                                                                                                                                                                                     |
 | `util/css-selector.js`         | Checks that a step's CSS selector parses. The tour runner gives an unparseable one no element instead of throwing, and the property panel warns about one typed in.                                                                                                                                                             |
+| `util/default-texts.js`        | The start-button, step-button and progress texts a new object or tour starts with, in the Sense UI language that nebula's translator gives (English, Swedish, German, French, Spanish; English otherwise). A text left empty falls back to the same language.                                                                   |
 | `util/dialog-size.js`          | Dialog-size presets for steps: the list the property panel and the tour editor offer, and the size the tour runner applies.                                                                                                                                                                                                     |
 | `util/expressions.js`          | Expression values: shows `qStringExpression` and `qValueExpression` properties as `=expr` in the tour editor and the Markdown editor dialog, and stores text starting with `=` as an expression again.                                                                                                                          |
 | `util/extension-state.js`      | Shared mutable state: the model and app of the Onboard.qs object rendered last, the tab-container map, and a promise that resolves once the map is built.                                                                                                                                                                       |
@@ -313,6 +315,7 @@ src/
 │   └── markdown-toolbar.js   # Tabbed Write/Preview Markdown editor
 └── util/
     ├── css-selector.js       # Checks for step CSS selectors
+    ├── default-texts.js      # Default button texts per Sense UI language
     ├── dialog-size.js        # Dialog-size presets for steps
     ├── expressions.js        # Qlik expression values (=expr ↔ qStringExpression)
     ├── extension-state.js    # Shared state (model and app refs, tabContainerMap)
