@@ -527,7 +527,7 @@ The extension configures driver.js with the following settings. Some are configu
 | `stagePadding`         | `8`                          | Property panel + Tour editor | Padding around highlighted element (px)                                                                                                  |
 | `stageRadius`          | `5`                          | Property panel + Tour editor | Border radius of the highlight cutout (px)                                                                                               |
 | `nextBtnText`          | `'Next'`                     | Property panel + Tour editor | Label for the Next button (expression-enabled)                                                                                           |
-| `prevBtnText`          | `'Previous'`                 | Property panel + Tour editor | Label for the Previous button (expression-enabled)                                                                                       |
+| `prevBtnText`          | `'Previous'`                 | Property panel + Tour editor | Label for the Previous button (expression-enabled). Not shown when the tour has only one step to show                                    |
 | `doneBtnText`          | `'Done'`                     | Property panel + Tour editor | Label for the final step's button (expression-enabled)                                                                                   |
 | `progressText`         | `'{{current}} of {{total}}'` | Property panel + Tour editor | Progress counter template; driver.js fills in the first `{{current}}` and the first `{{total}}` (expression-enabled)                     |
 
