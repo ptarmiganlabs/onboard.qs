@@ -3,6 +3,7 @@ import logger from '../util/logger';
 import { markdownToHtml, stripHtml } from '../util/markdown';
 import { getObjectSelectorSync, detectPlatformType, getPlatformAdapter } from '../platform/index';
 import { markTourSeen } from './tour-storage';
+import { seenScopeId } from './seen-scope';
 import { isVisible } from '../util/visibility';
 import { getTabInfo, ensureTabVisibleSync, ensureTabVisible } from '../util/tab-switcher';
 import { extensionState } from '../util/extension-state';
@@ -640,9 +641,14 @@ export async function runTour(tourConfig, options = {}) {
         onDestroyed: () => {
             if (startFailed) return;
             logger.info(`Tour "${tourConfig.tourName}" completed/closed`);
-            // Mark as seen in localStorage
+            // Mark as seen in localStorage, for this sheet or the whole app
             if (appId && sheetId && tourConfig.tourId) {
-                markTourSeen(appId, sheetId, tourConfig.tourId, tourConfig.tourVersion || 1);
+                markTourSeen(
+                    appId,
+                    seenScopeId(tourConfig, sheetId),
+                    tourConfig.tourId,
+                    tourConfig.tourVersion || 1
+                );
             }
             if (onComplete) {
                 onComplete(tourConfig);

@@ -65,7 +65,9 @@ beforeEach(() => {
     mock.timers.enable({ apis: ['setTimeout'] });
     helpers.started.length = 0;
     helpers.seenTours.clear();
+    // Some tests load a second sheet
     helpers.endAutoStartVisit(context.appId, context.sheetId);
+    helpers.endAutoStartVisit(context.appId, 'sheet2');
 });
 
 afterEach(() => {
@@ -92,21 +94,22 @@ const tour = (tourId, settings = {}) => ({
  * Run auto-start for the tours on a sheet load, and let its delay pass.
  *
  * @param {object[]} tours - Tour configurations.
+ * @param {string} [sheetId] - The sheet loaded.
  * @returns {string[]} The IDs of the tours that started.
  */
-function load(tours) {
-    helpers.handleAutoStart(tours, {}, context);
+function load(tours, sheetId = context.sheetId) {
+    helpers.handleAutoStart(tours, {}, { ...context, sheetId });
     mock.timers.tick(500);
     return [...helpers.started];
 }
 
 test('a seen tour with Show only once on does not start by itself', () => {
-    helpers.seenTours.add('on:v1');
+    helpers.seenTours.add('sheet1/on:v1');
     assert.deepEqual(load([tour('on', { showOnce: true })]), []);
 });
 
 test('a seen tour saved without Show only once does not start either: the editors show it on', () => {
-    helpers.seenTours.add('missing:v1');
+    helpers.seenTours.add('sheet1/missing:v1');
     assert.deepEqual(load([tour('missing')]), []);
 });
 
@@ -115,11 +118,34 @@ test('an unseen tour saved without Show only once starts by itself', () => {
 });
 
 test('a tour with Show only once off starts by itself, seen or not', () => {
-    helpers.seenTours.add('off:v1');
+    helpers.seenTours.add('sheet1/off:v1');
     assert.deepEqual(load([tour('off', { showOnce: false })]), ['off']);
 });
 
 test('a new tour version starts by itself again', () => {
-    helpers.seenTours.add('missing:v1');
+    helpers.seenTours.add('sheet1/missing:v1');
     assert.deepEqual(load([tour('missing', { tourVersion: 2 })]), ['missing']);
+});
+
+test('a tour remembered for the whole app, seen on one sheet, does not start by itself on another', () => {
+    helpers.seenTours.add('app/news:v1');
+    assert.deepEqual(load([tour('news', { seenScope: 'app' })], 'sheet2'), []);
+});
+
+test('a tour remembered per sheet, seen on one sheet, starts by itself on another', () => {
+    helpers.seenTours.add('sheet1/news:v1');
+    assert.deepEqual(load([tour('news', { seenScope: 'sheet' })], 'sheet2'), ['news']);
+});
+
+test('a tour saved without the setting, or with an unknown value, is remembered per sheet', () => {
+    helpers.seenTours.add('app/old:v1');
+    helpers.seenTours.add('app/odd:v1');
+    assert.deepEqual(load([tour('old'), tour('odd', { seenScope: 'App' })]), ['old', 'odd']);
+});
+
+test('a tour remembered for the whole app starts by itself again for a new tour version', () => {
+    helpers.seenTours.add('app/news:v1');
+    assert.deepEqual(load([tour('news', { seenScope: 'app', tourVersion: 2 })], 'sheet2'), [
+        'news',
+    ]);
 });

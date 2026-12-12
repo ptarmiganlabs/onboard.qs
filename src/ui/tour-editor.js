@@ -8,6 +8,12 @@ import { confirmDiscardChanges } from './confirm-discard';
 import { DIALOG_SIZE_OPTIONS, getDialogSize } from '../util/dialog-size';
 import { wrapExpressions, overlayExpressions, readNumberOrFormula } from '../util/expressions';
 import { isInvalidSelectorText } from '../util/css-selector';
+import {
+    SEEN_SCOPE_APP,
+    SEEN_SCOPE_HELP,
+    SEEN_SCOPE_OPTIONS,
+    seenScopeApplies,
+} from '../tour/seen-scope';
 
 /**
  * Modal tour editor for edit mode.
@@ -175,6 +181,7 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
                     tourVersion: 1,
                     autoStart: false,
                     showOnce: true,
+                    seenScope: 'sheet',
                     showProgress: true,
                     allowKeyboard: true,
                     reevaluateEachStep: false,
@@ -532,10 +539,19 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
             });
         }
 
+        // Where "seen" is remembered matters only for a tour that starts by
+        // itself and is shown once, as in the property panel
+        const seenScopeField = overlay.querySelector('.onboard-qs-editor__tour-seen-scope-field');
+        /** Show or hide "Remember 'seen' for" to match the tour's settings. */
+        const showSeenScope = () => {
+            if (seenScopeField) seenScopeField.style.display = seenScopeApplies(tour) ? '' : 'none';
+        };
+
         const autoStartCheck = overlay.querySelector('.onboard-qs-editor__tour-autostart');
         if (autoStartCheck) {
             autoStartCheck.addEventListener('change', (e) => {
                 tour.autoStart = e.target.checked;
+                showSeenScope();
             });
         }
 
@@ -543,6 +559,14 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
         if (showOnceCheck) {
             showOnceCheck.addEventListener('change', (e) => {
                 tour.showOnce = e.target.checked;
+                showSeenScope();
+            });
+        }
+
+        const seenScopeSelect = overlay.querySelector('.onboard-qs-editor__tour-seen-scope');
+        if (seenScopeSelect) {
+            seenScopeSelect.addEventListener('change', (e) => {
+                tour.seenScope = e.target.value;
             });
         }
 
@@ -934,6 +958,22 @@ function infoIcon(text) {
 }
 
 /**
+ * Build the "Remember 'seen' for" dropdown options for a tour. A tour saved
+ * without the setting, or with an unknown value, is remembered per sheet,
+ * so that option is selected for it.
+ *
+ * @param {object} tour - Tour configuration.
+ * @returns {string} HTML option elements.
+ */
+function buildSeenScopeOptions(tour) {
+    const current = tour.seenScope === SEEN_SCOPE_APP ? SEEN_SCOPE_APP : 'sheet';
+    return SEEN_SCOPE_OPTIONS.map(
+        (o) =>
+            `<option value="${escapeAttr(o.value)}"${o.value === current ? ' selected' : ''}>${escapeHtml(o.label)}</option>`
+    ).join('');
+}
+
+/**
  * Build the dialog-size dropdown options for a step.
  *
  * Selects the size the tour runner will render the step with, so a step
@@ -1104,7 +1144,13 @@ function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
                     </label>
                     <label class="onboard-qs-editor__field onboard-qs-editor__field--inline">
                         <input type="checkbox" class="onboard-qs-editor__tour-showonce" ${tour.showOnce !== false ? 'checked' : ''} />
-                        <span>Show only once per user ${infoIcon('When enabled, the auto-started tour is only shown once per user (tracked in localStorage). Increment Tour version to reset.')}</span>
+                        <span>Show only once per user ${infoIcon('When enabled, the auto-started tour is only shown once per user (tracked in localStorage). Raise Tour version in the property panel to show it again.')}</span>
+                    </label>
+                    <label class="onboard-qs-editor__field onboard-qs-editor__tour-seen-scope-field" style="${seenScopeApplies(tour) ? '' : 'display:none'}">
+                        <span>Remember "seen" for ${infoIcon(SEEN_SCOPE_HELP)}</span>
+                        <select class="onboard-qs-editor__select onboard-qs-editor__tour-seen-scope">
+                            ${buildSeenScopeOptions(tour)}
+                        </select>
                     </label>
                     <label class="onboard-qs-editor__field onboard-qs-editor__field--inline">
                         <input type="checkbox" class="onboard-qs-editor__tour-progress" ${tour.showProgress !== false ? 'checked' : ''} />

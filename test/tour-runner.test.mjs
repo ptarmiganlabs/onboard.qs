@@ -815,3 +815,23 @@ test('startTour logs a tour that fails to start, instead of leaving an unhandled
         runner.extensionState.tabContainerMapReady = null;
     }
 });
+
+test('a tour is marked as seen for its sheet, or for the whole app when it is remembered there', async () => {
+    const oneStep = (tourId, settings = {}) => ({
+        tourId,
+        tourName: tourId,
+        tourVersion: 3,
+        steps: [{ selectorType: 'none', popoverTitle: 'Only step' }],
+        ...settings,
+    });
+    for (const [tourConfig, place] of [
+        [oneStep('sheetTour'), 'sheet1'],
+        [oneStep('appTour', { seenScope: 'app' }), 'app'],
+    ]) {
+        runner.reset();
+        await runner.runTour(tourConfig, { appId: 'app1', sheetId: 'sheet1', objectId: 'obj1' });
+        await runner.clickNext();
+        assert.equal(last(), 'destroyed');
+        assert.deepEqual(runner.seen.at(-1), ['app1', place, tourConfig.tourId, 3]);
+    }
+});

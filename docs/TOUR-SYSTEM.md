@@ -37,6 +37,7 @@ classDiagram
         +number tourVersion
         +boolean autoStart
         +boolean showOnce
+        +string seenScope
         +boolean allowKeyboard
         +boolean showProgress
         +boolean reevaluateEachStep
@@ -165,7 +166,7 @@ sequenceDiagram
     end
 
     DJ->>TR: onDestroyed callback
-    TR->>TS: markTourSeen(appId, sheetId, tourId, tourVersion)
+    TR->>TS: markTourSeen(appId, seenScopeId&#40;tour, sheetId&#41;, tourId, tourVersion)
     TS->>LS: Set key with timestamp
 ```
 
@@ -248,6 +249,18 @@ Tour completion is tracked in `localStorage` under keys with the format:
 ```text
 onboard-qs:{appId}:{sheetId}:{tourId}:v{tourVersion}
 ```
+
+A tour whose `seenScope` is `'app'` (**Remember "seen" for**: _The whole app_) is tracked for the
+whole app instead, with `app` in place of the sheet ID:
+
+```text
+onboard-qs:{appId}:app:{tourId}:v{tourVersion}
+```
+
+`seenScopeId(tour, sheetId)` in `seen-scope.js` gives `'app'` or the sheet ID, and the callers
+pass it as `sheetId`: `handleAutoStart()` when it checks, and `runTour()`'s `onDestroyed` when it
+marks a tour as seen. A tour without `seenScope`, or with any other value, is tracked per sheet.
+Sheet IDs are GUIDs, so `app` can't clash with one.
 
 | Function                                         | Purpose                        |
 | ------------------------------------------------ | ------------------------------ |

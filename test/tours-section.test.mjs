@@ -336,3 +336,18 @@ test('the panel warns about a CSS selector the browser cannot parse, but not abo
         fake.uninstall();
     }
 });
+
+test('Remember "seen" for shows only when an auto-started tour is shown once, and defaults to the sheet', () => {
+    const seenScope = find(section.toursSection(), 'seenScope');
+    assert.equal(seenScope.ref, 'seenScope');
+    assert.equal(seenScope.defaultValue, 'sheet');
+    assert.deepEqual(
+        seenScope.options.map((o) => o.value),
+        ['sheet', 'app']
+    );
+    assert.equal(seenScope.show({ autoStart: true, showOnce: true }), true);
+    // A tour saved without Show only once has it on (#332)
+    assert.equal(seenScope.show({ autoStart: true }), true);
+    assert.equal(seenScope.show({ autoStart: true, showOnce: false }), false);
+    assert.equal(seenScope.show({ autoStart: false, showOnce: true }), false);
+});
