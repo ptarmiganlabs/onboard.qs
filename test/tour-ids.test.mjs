@@ -1,7 +1,9 @@
 /**
- * Tests for giving tours added in the property panel a tourId (#385): the
- * ids go on the tours as stored, so formulas on every tour and step stay
- * formulas, and a linked copy of a master item is left alone (#375).
+ * Tests for giving tours added in the property panel a tourId (#385): only
+ * the ids are patched in, so formulas on every tour and step stay formulas;
+ * each tour gets an id once a session, so Sense's Undo isn't undone again;
+ * a linked copy of a master item is left alone (#375); and the object saves
+ * them only in edit mode.
  *
  * Run with `npm test`.
  */
@@ -15,8 +17,11 @@ import * as esbuild from 'esbuild';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
+const fakeDriverPath = path.join(here, 'support', 'fake-driver.js');
+const purifyStubPath = path.join(here, 'support', 'dompurify-stub.js');
 
 let addMissingTourIds;
+let supernova;
 
 before(async () => {
     const outfile = path.join(
@@ -32,6 +37,52 @@ before(async () => {
         logLevel: 'silent',
     });
     ({ addMissingTourIds } = await import(pathToFileURL(outfile).href));
+
+    // The real src/index.js, with nebula's hooks reading what a test puts in
+    // globalThis.__hooks
+    const indexOut = path.join(path.dirname(outfile), 'index.mjs');
+    await esbuild.build({
+        entryPoints: [path.join(root, 'src', 'index.js')],
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        outfile: indexOut,
+        logLevel: 'silent',
+        loader: { '.css': 'text' },
+        define: {
+            __BUILD_TYPE__: '"test"',
+            __PACKAGE_VERSION__: '"0.0.0"',
+            __BUILD_DATE__: '"2026-12-12"',
+        },
+        plugins: [
+            {
+                name: 'stubs',
+                setup(build) {
+                    build.onResolve({ filter: /^@nebula\.js\/stardust$/ }, () => ({
+                        path: 'stardust',
+                        namespace: 'stub',
+                    }));
+                    build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+                        contents: [
+                            'const h = () => globalThis.__hooks;',
+                            'export const useLayout = () => h().layout;',
+                            'export const useModel = () => h().model;',
+                            'export const useOptions = () => h().options;',
+                            'export const useElement = () => undefined;',
+                            'export const useApp = () => ({});',
+                            'export const useRef = (value) => ({ current: value });',
+                            'export const useState = (value) => [value, () => {}];',
+                            'export const useEffect = (fn, deps) => h().effects.push({ fn, deps });',
+                        ].join('\n'),
+                        loader: 'js',
+                    }));
+                    build.onResolve({ filter: /^driver\.js$/ }, () => ({ path: fakeDriverPath }));
+                    build.onResolve({ filter: /^dompurify$/ }, () => ({ path: purifyStubPath }));
+                },
+            },
+        ],
+    });
+    ({ default: supernova } = await import(pathToFileURL(indexOut).href));
 });
 
 /**
@@ -43,22 +94,31 @@ before(async () => {
 const formula = (expr) => ({ qStringExpression: { qExpr: expr } });
 
 /**
- * A fake model that records what it is asked.
+ * A fake model that records what it is asked, and applies the patches it is
+ * given to the properties it holds.
  *
  * @param {object} props - The properties it holds.
- * @returns {object} The model, with `reads` and `writes`.
+ * @returns {object} The model, with `reads`, `patches` and `stored`.
  */
 function fakeModel(props) {
     const model = {
         reads: 0,
-        writes: [],
+        patches: [],
+        stored: structuredClone(props),
         getProperties: async () => {
             model.reads += 1;
-            return structuredClone(props);
+            return structuredClone(model.stored);
         },
-        setProperties: async (p) => {
-            model.writes.push(p);
+        applyPatches: async (patches, soft) => {
+            assert.equal(soft, false);
+            model.patches.push(...patches);
+            for (const { qOp, qPath, qValue } of patches) {
+                assert.equal(qOp, 'add');
+                const [, tours, index, key] = qPath.split('/');
+                model.stored[tours][index][key] = JSON.parse(qValue);
+            }
         },
+        setProperties: async () => assert.fail('the whole properties are written back'),
     };
     return model;
 }
@@ -109,27 +169,47 @@ function objectWithNewTour() {
 test('a tour without a tourId gets one, and every formula stays a formula (#385)', async () => {
     const { props, layout } = objectWithNewTour();
     const model = fakeModel(props);
-    assert.equal(await addMissingTourIds(model, layout), 'saved');
-    assert.equal(model.writes.length, 1);
-    const [written] = model.writes;
-    // Everything but the new tour's id is as stored
-    assert.deepEqual(written.tours[0], props.tours[0]);
-    assert.deepEqual(written.widget, props.widget);
-    assert.match(written.tours[1].tourId, /^[0-9a-f-]{36}$/);
-    const { tourId, ...rest } = written.tours[1];
-    assert.ok(tourId);
+    assert.equal(await addMissingTourIds(model, layout, new Set()), 'saved');
+    // Only the new tour's id is written
+    assert.deepEqual(
+        model.patches.map((p) => p.qPath),
+        ['/tours/1/tourId']
+    );
+    const { tourId, ...rest } = model.stored.tours[1];
+    assert.match(tourId, /^[0-9a-f-]{36}$/);
     assert.deepEqual(rest, props.tours[1]);
+    assert.deepEqual(model.stored.tours[0], props.tours[0]);
+    assert.deepEqual(model.stored.widget, props.widget);
+});
+
+test('a tour gets an id once a session, so an Undo of it stays undone', async () => {
+    const { props, layout } = objectWithNewTour();
+    const given = new Set();
+    const model = fakeModel(props);
+    assert.equal(await addMissingTourIds(model, layout, given), 'saved');
+    // Sense's Undo takes the id back off
+    model.stored = structuredClone(props);
+    assert.equal(await addMissingTourIds(model, layout, given), 'none');
+    assert.equal(model.patches.length, 1);
+    // A tour added later still gets one
+    model.stored.tours.push({ tourName: 'Another', steps: [] });
+    layout.tours.push({ tourName: 'Another', steps: [] });
+    assert.equal(await addMissingTourIds(model, layout, given), 'saved');
+    assert.deepEqual(
+        model.patches.map((p) => p.qPath),
+        ['/tours/1/tourId', '/tours/1/tourId', '/tours/2/tourId']
+    );
 });
 
 test('nothing is read or written when every tour has a tourId', async () => {
     const { props, layout } = objectWithNewTour();
     layout.tours[1].tourId = 'old';
     const model = fakeModel(props);
-    assert.equal(await addMissingTourIds(model, layout), 'none');
-    assert.equal(await addMissingTourIds(model, { tours: [] }), 'none');
-    assert.equal(await addMissingTourIds(model, {}), 'none');
+    assert.equal(await addMissingTourIds(model, layout, new Set()), 'none');
+    assert.equal(await addMissingTourIds(model, { tours: [] }, new Set()), 'none');
+    assert.equal(await addMissingTourIds(model, {}, new Set()), 'none');
     assert.equal(model.reads, 0);
-    assert.equal(model.writes.length, 0);
+    assert.equal(model.patches.length, 0);
 });
 
 test('nothing is written when the stored tours already have their ids', async () => {
@@ -137,21 +217,83 @@ test('nothing is written when the stored tours already have their ids', async ()
     const { props, layout } = objectWithNewTour();
     props.tours[1].tourId = 'saved-elsewhere';
     const model = fakeModel(props);
-    assert.equal(await addMissingTourIds(model, layout), 'none');
-    assert.equal(model.writes.length, 0);
+    assert.equal(await addMissingTourIds(model, layout, new Set()), 'none');
+    assert.equal(model.patches.length, 0);
 });
 
 test('a linked copy of a master item is left alone, wherever the link shows (#375)', async () => {
     const inLayout = objectWithNewTour();
     inLayout.layout.qExtendsId = 'master1';
     const modelA = fakeModel(inLayout.props);
-    assert.equal(await addMissingTourIds(modelA, inLayout.layout), 'linked');
+    assert.equal(await addMissingTourIds(modelA, inLayout.layout, new Set()), 'linked');
     assert.equal(modelA.reads, 0);
-    assert.equal(modelA.writes.length, 0);
+    assert.equal(modelA.patches.length, 0);
 
     const inProps = objectWithNewTour();
     inProps.props.qExtendsId = 'master1';
     const modelB = fakeModel(inProps.props);
-    assert.equal(await addMissingTourIds(modelB, inProps.layout), 'linked');
-    assert.equal(modelB.writes.length, 0);
+    assert.equal(await addMissingTourIds(modelB, inProps.layout, new Set()), 'linked');
+    assert.equal(modelB.patches.length, 0);
+});
+
+/**
+ * Render the object once, as nebula does, and run its tour-id effect: the
+ * one that re-runs when the layout's tours change.
+ *
+ * @param {object} model - The object's model.
+ * @param {object} layout - The object's layout.
+ * @param {boolean} editing - Whether Sense is in edit mode.
+ * @returns {Promise<{deps: unknown[], warnings: unknown[][]}>} The effect's dependencies, and what was warned.
+ */
+async function runTourIdEffect(model, layout, editing) {
+    globalThis.__hooks = { layout, model, options: { readOnly: !editing }, effects: [] };
+    supernova({}).component();
+    const effect = globalThis.__hooks.effects.find(({ deps }) => deps?.includes(layout.tours));
+    assert.ok(effect, 'no effect re-runs when the tours change');
+    const warnings = [];
+    const warn = console.warn;
+    console.warn = (...args) => warnings.push(args);
+    try {
+        effect.fn();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally {
+        console.warn = warn;
+    }
+    return { deps: effect.deps, warnings };
+}
+
+test('the object saves tour ids in edit mode, keeping formulas, and only warns when that fails', async () => {
+    const { props, layout } = objectWithNewTour();
+    layout.qInfo.qId = props.qInfo.qId = 'wired-edit';
+    const model = fakeModel(props);
+    const { deps, warnings } = await runTourIdEffect(model, layout, true);
+    assert.deepEqual(deps, [layout.tours, true]);
+    assert.deepEqual(
+        model.patches.map((p) => p.qPath),
+        ['/tours/1/tourId']
+    );
+    assert.deepEqual(model.stored.tours[0], props.tours[0]);
+    assert.deepEqual(warnings, []);
+
+    const failing = objectWithNewTour();
+    failing.layout.qInfo.qId = 'wired-failing';
+    const refused = {
+        getProperties: async () => {
+            throw new Error('Access denied');
+        },
+    };
+    const failed = await runTourIdEffect(refused, failing.layout, true);
+    assert.equal(failed.warnings.length, 1);
+    assert.match(String(failed.warnings[0].join(' ')), /Could not save tour ids/);
+});
+
+test('the object saves no tour ids in analysis mode, where a viewer may not be able to', async () => {
+    const { props, layout } = objectWithNewTour();
+    layout.qInfo.qId = props.qInfo.qId = 'wired-analysis';
+    const model = fakeModel(props);
+    const { deps, warnings } = await runTourIdEffect(model, layout, false);
+    assert.deepEqual(deps, [layout.tours, false]);
+    assert.equal(model.reads, 0);
+    assert.equal(model.patches.length, 0);
+    assert.deepEqual(warnings, []);
 });

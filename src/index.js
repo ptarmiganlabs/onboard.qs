@@ -188,12 +188,13 @@ export default function supernova(galaxy) {
             }, []);
 
             // Give tours added in the property panel a tourId, keeping their
-            // formulas (#385)
+            // formulas (#385). Only while editing: a viewer can't save them.
             useEffect(() => {
+                if (!isEditMode) return;
                 addMissingTourIds(model, layout).catch((error) =>
                     logger.warn('Could not save tour ids:', error)
                 );
-            }, [layout.tours]);
+            }, [layout.tours, isEditMode]);
 
             // On unmount, if the user has left the sheet, end its auto-start
             // visit and close any tour still running on it, as happens when a
