@@ -93,6 +93,8 @@ export function driver(initialConfig) {
             }
             show(index);
         },
+        // The editor's preview highlights one step; the tests only read its config
+        highlight: () => {},
         destroy,
     };
     current = instance;

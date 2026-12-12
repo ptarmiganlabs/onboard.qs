@@ -3,6 +3,7 @@ import logger from '../util/logger';
 import { markdownToHtml, stripHtml } from '../util/markdown';
 import { getObjectSelectorSync, detectPlatformType, getPlatformAdapter } from '../platform/index';
 import { markTourSeen } from './tour-storage';
+import { popoverThemeClass } from '../theme/resolve';
 import { seenScopeId } from './seen-scope';
 import { isVisible } from '../util/visibility';
 import { getTabInfo, ensureTabVisibleSync, ensureTabVisible } from '../util/tab-switcher';
@@ -39,9 +40,10 @@ function clampDialogDimension(value, fallback, min, max) {
  * in style.css) can only replace it inline.
  *
  * @param {object} step - Step configuration from tour config.
+ * @param {string} [themeClass] - The class of the Onboard.qs object's theme, from popoverThemeClass().
  * @returns {{popoverClass: string, onPopoverRender: (popover: {wrapper?: HTMLElement}) => void}} Popover size settings.
  */
-function getStepDialogSettings(step) {
+function getStepDialogSettings(step, themeClass = '') {
     const size = getDialogSize(step);
     const custom =
         size === 'custom'
@@ -51,7 +53,9 @@ function getStepDialogSettings(step) {
               }
             : null;
     return {
-        popoverClass: `onboard-qs-popover onboard-qs-dialog-${size}`,
+        popoverClass: ['onboard-qs-popover', themeClass, `onboard-qs-dialog-${size}`]
+            .filter(Boolean)
+            .join(' '),
         /**
          * Lay out the rendered driver.js popover and apply a custom size.
          *
@@ -110,6 +114,7 @@ function numberInRange(value, fallback, min, max = Infinity) {
  * @param {string} [codePath] - Code-path name for selector lookup (e.g. 'default').
  * @param {object} [options] - Additional options.
  * @param {string} [options.allowedUriPatterns] - Comma-separated URL prefixes for media sources.
+ * @param {string} [options.themeClass] - The class of the Onboard.qs object's theme.
  * @param {Set<string>} [options.reportedSelectors] - Invalid selectors already reported in this
  *   tour run, so each is reported once per run.
  * @returns {Array<object>} Array of driver.js DriveStep objects.
@@ -140,7 +145,10 @@ export function buildDriverSteps(tourConfig, platformType, codePath, options) {
              * @returns {object} A driver.js DriveStep object.
              */
             .map(({ step, configIndex }) => {
-                const { popoverClass, onPopoverRender } = getStepDialogSettings(step);
+                const { popoverClass, onPopoverRender } = getStepDialogSettings(
+                    step,
+                    options?.themeClass
+                );
                 // Standalone dialog — no element, driver.js shows a centered modal
                 if (step.selectorType === 'none') {
                     const popoverConfig = {
@@ -420,6 +428,9 @@ export async function runTour(tourConfig, options = {}) {
         await extensionState.tabContainerMapReady;
     }
 
+    // The object's theme, which its own style element scopes to this class (#319)
+    const themeClass = objectId ? popoverThemeClass(objectId) : '';
+
     // Invalid selectors reported in this run, which builds its steps again at
     // each move when its expressions are evaluated again
     const reportedSelectors = new Set();
@@ -428,6 +439,7 @@ export async function runTour(tourConfig, options = {}) {
     let steps = buildDriverSteps(tourConfig, platformType, codePath, {
         allowedUriPatterns,
         reportedSelectors,
+        themeClass,
     });
 
     if (steps.length === 0) {
@@ -495,6 +507,7 @@ export async function runTour(tourConfig, options = {}) {
         const currentSteps = buildDriverSteps(currentTour, platformType, codePath, {
             allowedUriPatterns,
             reportedSelectors,
+            themeClass,
         });
         const leaving = steps[activeIdx]._configIndex;
         // Steps are in tour order, so the last step before the one being
@@ -589,6 +602,7 @@ export async function runTour(tourConfig, options = {}) {
         const currentSteps = buildDriverSteps(currentTour, platformType, codePath, {
             allowedUriPatterns,
             reportedSelectors,
+            themeClass,
         });
         const currentIdx = currentSteps.findIndex(
             (step) => step._configIndex === shown._configIndex
@@ -620,7 +634,7 @@ export async function runTour(tourConfig, options = {}) {
         overlayOpacity: numberInRange(tourConfig.overlayOpacity, 60, 0, 100) / 100,
         stagePadding: numberInRange(tourConfig.stagePadding, 8, 0),
         stageRadius: numberInRange(tourConfig.stageRadius, 5, 0),
-        popoverClass: 'onboard-qs-popover',
+        popoverClass: ['onboard-qs-popover', themeClass].filter(Boolean).join(' '),
         ...getTourTexts(tourConfig),
         /**
          * Move forward. This fires INSTEAD of the default next behavior,
@@ -723,10 +737,14 @@ function abandonTour(driverObj) {
  * @param {object} step - A single step configuration.
  * @param {string} platformType - Platform type.
  * @param {string} [codePath] - Code-path name for selector lookup.
+ * @param {string} [ownerId] - ID of the Onboard.qs object, whose theme the preview gets.
  * @returns {object | null} The driver.js instance, or null if element not found.
  */
-export function highlightStep(step, platformType, codePath) {
-    const { popoverClass, onPopoverRender } = getStepDialogSettings(step);
+export function highlightStep(step, platformType, codePath, ownerId) {
+    const { popoverClass, onPopoverRender } = getStepDialogSettings(
+        step,
+        ownerId ? popoverThemeClass(ownerId) : ''
+    );
     // Standalone dialog — no element to highlight
     if (step.selectorType === 'none') {
         const driverObj = driver({

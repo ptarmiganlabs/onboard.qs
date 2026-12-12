@@ -201,6 +201,8 @@ Only objects with **Show toolbar button** on take part. The button's text and co
 
 All color properties use the native Qlik color-picker component. When you switch presets, all pickers update to the preset's defaults. Individual overrides take precedence over the preset.
 
+The popover settings belong to each Onboard.qs object: a tour's dialogs use the colors, fonts and radii of the object the tour belongs to, also when several objects with different themes are on one sheet.
+
 ### Tour Settings
 
 | Property                        | Type    | Default    | Description                                                                                                                                                                                                                                                                    |

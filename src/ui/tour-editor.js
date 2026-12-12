@@ -340,7 +340,7 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
 
                 // Hide editor overlay so the preview is visible
                 overlay.style.display = 'none';
-                currentHighlight = highlightStep(step, platformType);
+                currentHighlight = highlightStep(step, platformType, undefined, layout?.qInfo?.qId);
 
                 let autoTimer = null;
 
