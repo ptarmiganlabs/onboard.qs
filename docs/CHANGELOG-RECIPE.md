@@ -80,8 +80,9 @@ Drag the Onboard.qs object to **Master items**, and put the master visualization
 users can land on. The copies share one tour, with one tour ID, so **The whole app** treats them
 as the same tour: a user who closes the dialog on one sheet doesn't see it on the others.
 
-Edit the tour through the master item (master item, **Edit**, then **Edit Tours**), not through a
-copy on a sheet ([#375](https://github.com/ptarmiganlabs/onboard.qs/issues/375)).
+Edit the tour through the master item (master item, **Edit**, then **Edit Tours**). On a copy on
+a sheet, **Edit Tours** shows the tour read-only and says so
+([#375](https://github.com/ptarmiganlabs/onboard.qs/issues/375)).
 
 Objects copied and pasted from each other share the tour ID too. A tour created again from scratch
 on another sheet is a different tour, with its own "seen" flag.

@@ -193,8 +193,14 @@ export default function supernova(galaxy) {
                     }
                     return tour;
                 });
-                if (needsUpdate) {
+                // A linked copy's tours are the master's: its own properties
+                // can't change them (#375). They get their tourIds only when the
+                // master renders, in its edit view, as writing the master from a
+                // copy on a sheet would need edit rights the viewer may not have.
+                if (needsUpdate && !layout.qExtendsId) {
                     model.getProperties().then((props) => {
+                        // The link may show only in the properties
+                        if (props.qExtendsId) return;
                         props.tours = tours;
                         model.setProperties(props);
                     });

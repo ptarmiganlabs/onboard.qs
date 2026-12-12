@@ -122,21 +122,65 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
     overlay.className = 'onboard-qs-editor-overlay';
     document.body.appendChild(overlay);
 
+    // A linked copy of a master item shows the master's tours. Its own
+    // properties have none, and setProperties() on it changes nothing it
+    // shows, so its tours are shown read-only and never saved (#375).
+    let readOnly = !!layout.qExtendsId;
+    // Whether a linked copy's formulas could be read. Without them its fields
+    // show evaluated values, which Export must not write to a file.
+    let formulasRead = true;
+
     // Read raw properties before building the UI so that expression fields
     // show '=expr' instead of the evaluated result from the very first render.
+    // A linked copy's formulas are in the master's, its effective, properties.
     try {
-        const props = await model.getProperties();
+        let props = await model.getProperties();
+        if (props.qExtendsId) readOnly = true;
+        if (readOnly) {
+            props =
+                typeof model.getEffectiveProperties === 'function'
+                    ? await model.getEffectiveProperties()
+                    : {};
+            formulasRead = Array.isArray(props.tours) || tours.length === 0;
+        }
         if (props.tours) {
             overlayExpressions(tours, props.tours);
         }
     } catch (err) {
+        if (readOnly) formulasRead = false;
         logger.warn('Could not read raw properties for expression display:', err);
     }
 
     // Capture a serialised baseline so we can detect unsaved changes later.
     const toursBaseline = JSON.stringify(tours);
 
-    overlay.innerHTML = buildEditorHTML(tours, sheetObjects, selectedTourIndex, selectedStepIndex);
+    overlay.innerHTML = buildEditorHTML(
+        tours,
+        sheetObjects,
+        selectedTourIndex,
+        selectedStepIndex,
+        readOnly,
+        formulasRead
+    );
+
+    /**
+     * For a linked copy, disable every control that changes the tours. Picking
+     * a tour or step, previewing a step, the description's Write and Preview
+     * tabs, and exporting still work.
+     */
+    function lockIfReadOnly() {
+        if (!readOnly) return;
+        overlay
+            .querySelectorAll('.onboard-qs-editor__body :is(input, textarea, select, button)')
+            .forEach((control) => {
+                if (
+                    !control.classList.contains('onboard-qs-editor__preview-step') &&
+                    !control.classList.contains('oqs-md-tabbed-tab')
+                ) {
+                    control.disabled = true;
+                }
+            });
+    }
 
     // Prevent Qlik from capturing keyboard events in the modal
     overlay.addEventListener('keydown', (e) => e.stopPropagation());
@@ -154,6 +198,7 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
                 selectedStepIndex
             );
             attachInnerListeners();
+            lockIfReadOnly();
         }
     }
 
@@ -647,9 +692,25 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
 
     // Attach top-level listeners
     // Save button
+    // When the tours weren't saved, the editor stays open, with the edits, and
+    // says why.
     overlay.querySelector('.onboard-qs-editor__save')?.addEventListener('click', async () => {
-        await saveToModel(model, layout, tours);
-        closeEditor();
+        const result = await saveToModel(model, layout, tours, readOnly);
+        if (result === 'saved') {
+            closeEditor();
+            return;
+        }
+        let message = overlay.querySelector('.onboard-qs-editor__save-error');
+        if (!message) {
+            message = document.createElement('div');
+            message.className = 'onboard-qs-editor__save-error';
+            message.setAttribute('role', 'alert');
+            overlay.querySelector('.onboard-qs-editor__header').after(message);
+        }
+        message.textContent =
+            result === 'linked'
+                ? 'Not saved: this object is linked to a master item. Edit its tours on the master item, in Master items.'
+                : "Not saved: the tours couldn't be written to the object. Your changes are still here; try Save again.";
     });
 
     // -- Dirty check helper --
@@ -724,6 +785,7 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
 
     // Attach initial inner listeners
     attachInnerListeners();
+    lockIfReadOnly();
 
     /**
      * Close the editor modal and clean up resources.
@@ -748,10 +810,21 @@ export async function openTourEditor({ layout, model, app: _app, sheetObjects, o
  * @param {object} model - Enigma model.
  * @param {object} layout - Current layout.
  * @param {Array} tours - Modified tours array.
+ * @param {boolean} [readOnly] - Whether the editor showed the tours read-only, as a linked copy's.
+ * @returns {Promise<'saved'|'linked'|'failed'>} Whether the tours were saved, or why not.
  */
-async function saveToModel(model, layout, tours) {
+export async function saveToModel(model, layout, tours, readOnly = false) {
+    const linkedWarning = 'Tours not saved: the object is linked to a master item (#375)';
+    if (readOnly || layout.qExtendsId) {
+        logger.warn(linkedWarning);
+        return 'linked';
+    }
     try {
         const props = await model.getProperties();
+        if (props.qExtendsId) {
+            logger.warn(linkedWarning);
+            return 'linked';
+        }
 
         // Deep-clone to avoid mutating the editor's in-memory data,
         // then wrap any '='-prefixed values so Qlik evaluates them
@@ -791,8 +864,10 @@ async function saveToModel(model, layout, tours) {
         }
         await model.setProperties(props);
         logger.info('Tours saved to model');
+        return 'saved';
     } catch (e) {
         logger.error('Failed to save tours:', e);
+        return 'failed';
     }
 }
 
@@ -803,20 +878,47 @@ async function saveToModel(model, layout, tours) {
  * @param {Array<{id: string, title: string, type: string}>} sheetObjects - Available sheet objects.
  * @param {number} selectedTourIndex - Index of the currently selected tour.
  * @param {number} selectedStepIndex - Index of the currently selected step.
+ * @param {boolean} [readOnly] - Whether the tours are a linked copy's, shown without Save or Import.
+ * @param {boolean} [formulasRead] - For a linked copy, whether its formulas could be read. If
+ *   not, the notice says so and Export is left out.
  * @returns {string} HTML string for the editor.
  */
-function buildEditorHTML(tours, sheetObjects, selectedTourIndex, selectedStepIndex) {
+function buildEditorHTML(
+    tours,
+    sheetObjects,
+    selectedTourIndex,
+    selectedStepIndex,
+    readOnly,
+    formulasRead = true
+) {
     return `
         <div class="onboard-qs-editor">
             <div class="onboard-qs-editor__header">
                 <h2 class="onboard-qs-editor__header-title">Onboard.qs — Tour Editor</h2>
                 <div class="onboard-qs-editor__header-actions">
-                    <button class="onboard-qs-btn onboard-qs-btn--secondary onboard-qs-btn--small onboard-qs-editor__export" title="Export tours to JSON file">&#128228; Export</button>
-                    <button class="onboard-qs-btn onboard-qs-btn--secondary onboard-qs-btn--small onboard-qs-editor__import" title="Import tours from JSON file">&#128194; Import</button>
+                    ${
+                        readOnly && !formulasRead
+                            ? ''
+                            : `<button class="onboard-qs-btn onboard-qs-btn--secondary onboard-qs-btn--small onboard-qs-editor__export" title="Export tours to JSON file">&#128228; Export</button>`
+                    }
+                    ${
+                        readOnly
+                            ? `<button class="onboard-qs-btn onboard-qs-btn--secondary onboard-qs-editor__cancel">Close</button>`
+                            : `<button class="onboard-qs-btn onboard-qs-btn--secondary onboard-qs-btn--small onboard-qs-editor__import" title="Import tours from JSON file">&#128194; Import</button>
                     <button class="onboard-qs-btn onboard-qs-btn--primary onboard-qs-editor__save">Save</button>
-                    <button class="onboard-qs-btn onboard-qs-btn--secondary onboard-qs-editor__cancel">Cancel</button>
+                    <button class="onboard-qs-btn onboard-qs-btn--secondary onboard-qs-editor__cancel">Cancel</button>`
+                    }
                 </div>
             </div>
+            ${
+                readOnly
+                    ? `<div class="onboard-qs-editor__linked-notice" role="note">This object is linked to a master item, so its tours are shown read-only. To change them, edit the master item: in the assets panel open <strong>Master items</strong>, select it, click <strong>Edit</strong>, then <strong>Edit Tours</strong>. Every linked copy shows the change.${
+                          formulasRead
+                              ? ''
+                              : " The master's formulas couldn't be read, so fields show their current values, and Export is off."
+                      }</div>`
+                    : ''
+            }
             ${buildEditorInnerHTML(tours, sheetObjects, selectedTourIndex, selectedStepIndex)}
         </div>
     `;

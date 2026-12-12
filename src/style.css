@@ -480,6 +480,25 @@
     gap: 8px;
 }
 
+/* A linked copy of a master item: its tours are shown read-only (#375) */
+.onboard-qs-editor__linked-notice,
+.onboard-qs-editor__save-error {
+    padding: 10px 20px;
+    border-bottom: 1px solid #f0d58a;
+    background: #fff8e1;
+    color: #5c4800;
+    font-size: 13px;
+    line-height: 1.4;
+    flex-shrink: 0;
+}
+
+/* Save didn't save: the editor stays open and says why */
+.onboard-qs-editor__save-error {
+    border-bottom-color: #f2b8b5;
+    background: #fdecea;
+    color: #8c1d18;
+}
+
 /* --- Editor body (3-panel layout) --- */
 
 .onboard-qs-editor__body {
