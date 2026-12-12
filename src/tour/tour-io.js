@@ -6,7 +6,7 @@
  */
 
 import { generateUUID } from '../util/uuid';
-import { stripHtml } from '../util/markdown';
+import { htmlToPlainText } from '../util/markdown';
 import logger from '../util/logger';
 
 /** Current schema version for export files. */
@@ -183,10 +183,12 @@ function isPlainText(value) {
  * markdownToHtml() (popoverDescription) are left untouched — DOMPurify
  * handles those at render time.
  *
+ * The fields keep their text, with `<`, `>` and `&` as written (#321): every
+ * place that shows them sets them as text or escapes them first.
+ *
  * Values starting with '=' are Qlik expressions and are left untouched too.
- * stripHtml() returns serialised HTML, so it would turn `&` (Qlik's string
- * operator) into `&amp;` and `<` into `&lt;`, breaking the expression. What
- * an expression evaluates to is sanitised wherever it is rendered.
+ * Stripping tags would cut `a<b` in an expression, and what an expression
+ * evaluates to is sanitised wherever it is rendered.
  *
  * @param {object} data - Validated import data (from validateImportData).
  */
@@ -206,14 +208,14 @@ function sanitizeImportData(data) {
     for (const tour of data.tours) {
         for (const field of tourFields) {
             if (isPlainText(tour[field])) {
-                tour[field] = stripHtml(tour[field]);
+                tour[field] = htmlToPlainText(tour[field]);
             }
         }
         if (Array.isArray(tour.steps)) {
             for (const step of tour.steps) {
                 for (const field of stepFields) {
                     if (isPlainText(step[field])) {
-                        step[field] = stripHtml(step[field]);
+                        step[field] = htmlToPlainText(step[field]);
                     }
                 }
             }
