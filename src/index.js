@@ -16,7 +16,7 @@ import { endAutoStartVisit } from './tour/tour-helpers';
 import { closeTourForSheet, refreshRunningTour } from './tour/tour-runner';
 import { registerToolbarTours, unregisterToolbarTours } from './ui/toolbar-injector';
 import { detectPlatform, detectPlatformType, getPlatformAdapter } from './platform/index';
-import { addMissingTourIds } from './util/tour-ids';
+import { ensureUniqueTourIds } from './util/tour-ids';
 import { defaultTexts, setTextLanguage } from './util/default-texts';
 import { resolveTheme, injectPopoverTheme } from './theme/resolve';
 import logger, { PACKAGE_VERSION, BUILD_DATE } from './util/logger';
@@ -191,7 +191,7 @@ export default function supernova(galaxy) {
             // formulas (#385). Only while editing: a viewer can't save them.
             useEffect(() => {
                 if (!isEditMode) return;
-                addMissingTourIds(model, layout).catch((error) =>
+                ensureUniqueTourIds(model, layout).catch((error) =>
                     logger.warn('Could not save tour ids:', error)
                 );
             }, [layout.tours, isEditMode]);

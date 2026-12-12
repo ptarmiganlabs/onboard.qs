@@ -1,8 +1,10 @@
 import { generateUUID } from './uuid';
 
 /**
- * The tours given an id in this session, by object id, tour index and
- * number of tours, so that each is given one only once.
+ * The tours given an id in this session, so that each is given one only
+ * once: by object id and the tour's cId, the key the property panel gives
+ * each tour it adds or duplicates and Undo puts back; by object id, tour
+ * index and number of tours for a tour without one.
  *
  * @type {Set<string>}
  */
@@ -50,7 +52,7 @@ function needsNewId(tours) {
  * @param {Set<string>} [given] - The tours given an id already; the session's by default.
  * @returns {Promise<'saved'|'none'|'linked'>} Whether ids were saved, none were needed, or the object is a linked copy.
  */
-export async function addMissingTourIds(model, layout, given = givenIds) {
+export async function ensureUniqueTourIds(model, layout, given = givenIds) {
     if (!Array.isArray(layout?.tours) || !needsNewId(layout.tours).includes(true)) return 'none';
     // A linked copy gets its tourIds when the master renders, in its edit
     // view, as writing the master from a copy on a sheet would need edit
@@ -64,7 +66,9 @@ export async function addMissingTourIds(model, layout, given = givenIds) {
     const needed = needsNewId(props.tours);
     const patches = [];
     props.tours.forEach((tour, index) => {
-        const key = `${objectId}:${index}:${props.tours.length}`;
+        const key = tour?.cId
+            ? `${objectId}:cId:${tour.cId}`
+            : `${objectId}:${index}:${props.tours.length}`;
         if (!needed[index] || given.has(key)) return;
         given.add(key);
         patches.push({
