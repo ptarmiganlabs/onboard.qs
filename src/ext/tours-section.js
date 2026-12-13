@@ -249,7 +249,7 @@ export function toursSection() {
                                         type: 'boolean',
                                         label: 'Show only once per user',
                                         description:
-                                            'When enabled, the auto-started tour is only shown once per user (tracked in localStorage). Increment Tour version to reset.',
+                                            'When enabled, the auto-started tour is only shown once per user (tracked in localStorage). Raise Version (increment to reset) to show it again.',
                                         defaultValue: true,
                                         component: 'switch',
                                         options: [

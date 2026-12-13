@@ -45,17 +45,17 @@ Add an Onboard.qs object, and give it one tour with one step whose target is **S
 
 **Settings for the tour**, in the property panel:
 
-| Setting                 | Value                     |
-| ----------------------- | ------------------------- |
-| Show condition          | `=Count({1} Version) > 0` |
-| Auto-start              | On                        |
-| Show only once per user | On                        |
-| Remember "seen" for     | The whole app             |
-| Tour version            | `=Max({1} ReleaseSeq)`    |
-| Done button text        | `Got it`                  |
+| Setting                      | Value                     |
+| ---------------------------- | ------------------------- |
+| Show condition               | `=Count({1} Version) > 0` |
+| Auto-start                   | On                        |
+| Show only once per user      | On                        |
+| Remember "seen" for          | The whole app             |
+| Version (increment to reset) | `=Max({1} ReleaseSeq)`    |
+| Done button text             | `Got it`                  |
 
-Set **Tour version** in the property panel, with its formula button (fx). The tour editor has no
-field for it.
+Set **Version (increment to reset)** in the property panel, with its formula button (fx). The tour
+editor has no field for it.
 
 **Step title:**
 
