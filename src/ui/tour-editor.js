@@ -1247,7 +1247,7 @@ function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
                     </label>
                     <label class="onboard-qs-editor__field onboard-qs-editor__field--inline">
                         <input type="checkbox" class="onboard-qs-editor__tour-showonce" ${tour.showOnce !== false ? 'checked' : ''} />
-                        <span>Show only once per user ${infoIcon('When enabled, the auto-started tour is only shown once per user (tracked in localStorage). Raise Tour version in the property panel to show it again.')}</span>
+                        <span>Show only once per user ${infoIcon('When enabled, the auto-started tour is only shown once per user (tracked in localStorage). Raise Version (increment to reset) in the property panel to show it again.')}</span>
                     </label>
                     <label class="onboard-qs-editor__field onboard-qs-editor__tour-seen-scope-field" style="${seenScopeApplies(tour) ? '' : 'display:none'}">
                         <span>Remember "seen" for ${infoIcon(SEEN_SCOPE_HELP)}</span>
