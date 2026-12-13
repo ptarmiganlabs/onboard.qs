@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.1](https://github.com/ptarmiganlabs/onboard.qs/compare/onboard-qs-v1.11.0...onboard-qs-v1.11.1) (2026-12-13)
+
+
+### Documentation
+
+* call the tour version setting by its property panel label ([094d902](https://github.com/ptarmiganlabs/onboard.qs/commit/094d9024a019ecccce971d5900e7fefb7b2acaa6))
+
 ## [1.11.0](https://github.com/ptarmiganlabs/onboard.qs/compare/onboard-qs-v1.10.2...onboard-qs-v1.11.0) (2026-12-12)
 
 
