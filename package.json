@@ -75,7 +75,7 @@
         "husky": "^9.1.7",
         "lint-staged": "^17.6.0",
         "md-to-pdf": "^5.2.5",
-        "mermaid": "^12.2.0",
+        "mermaid": "^12.4.1",
         "prettier": "^3.8.4",
         "puppeteer": "^25.16.0"
     },
