@@ -67,6 +67,12 @@ describe('the pre-commit hook', () => {
         assert.match(hook, /command -v gitleaks\b/);
         assert.match(hook, /WARNING: gitleaks is not installed/);
     });
+
+    test('keeps lint-staged off the stash, which all worktrees share', () => {
+        // lint-staged removes its backup by position. A session in another worktree that stashes
+        // in that moment would lose its entry instead.
+        assert.match(hook, /\blint-staged --no-stash\b/);
+    });
 });
 
 describe('no hook fetches a package', () => {
