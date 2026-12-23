@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.11.1](https://github.com/ptarmiganlabs/onboard.qs/compare/onboard-qs-v1.11.0...onboard-qs-v1.11.1) (2026-12-23)
+
+
+### Miscellaneous
+
+* keep lint-staged off the stash all worktrees share ([d60a02f](https://github.com/ptarmiganlabs/onboard.qs/commit/d60a02f7ff69bdd4254989c43439ff31de448118))
+
+
+### Documentation
+
+* call the tour version setting by its property panel label ([094d902](https://github.com/ptarmiganlabs/onboard.qs/commit/094d9024a019ecccce971d5900e7fefb7b2acaa6))
+
 ## [1.11.0](https://github.com/ptarmiganlabs/onboard.qs/compare/onboard-qs-v1.10.2...onboard-qs-v1.11.0) (2026-12-12)
 
 
