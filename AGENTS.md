@@ -8,6 +8,17 @@ At the start of each session, read: `README.md` and `docs/*.md` for architecture
 
 Run in order: `npm run lint:fix` → `npm run format` → verify build works
 
+## Required checks
+
+A ruleset on `main` lets a pull request merge only when these checks have passed:
+
+- `Lint, test and package`, the job in `.github/workflows/verify.yaml`
+- `gitleaks`, the job in `.github/workflows/gitleaks.yaml`
+- `conventional-title`, the job in `.github/workflows/pr-title.yaml`
+
+The ruleset knows them by these names. Renaming a job leaves every pull request waiting for a check
+that never reports.
+
 ## Quick Commands
 
 ```bash
