@@ -1,4 +1,4 @@
-import { runTour } from './tour-runner';
+import { cancelStart, runTour } from './tour-runner';
 import { hasSeenTour } from './tour-storage';
 import { seenScopeId } from './seen-scope';
 import logger from '../util/logger';
@@ -59,6 +59,11 @@ function visitAutoStarted(appId, sheetId) {
  * the next time it renders. Does nothing if another sheet's visit has
  * started since.
  *
+ * A tour still running its first step's actions is given up with the visit:
+ * nothing is on screen yet, so the user can have started editing the sheet.
+ * A sheet being edited has no visit after that, so a tour started from the
+ * toolbar button there is left alone.
+ *
  * @param {string} appId - App ID.
  * @param {string} sheetId - Sheet ID.
  */
@@ -66,6 +71,7 @@ export function endAutoStartVisit(appId, sheetId) {
     if (visit?.key === `${appId}:${sheetId}`) {
         logger.debug(`Auto-start visit to sheet ${sheetId} ended`);
         visit = null;
+        cancelStart(sheetId);
     }
 }
 

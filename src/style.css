@@ -1129,6 +1129,86 @@
     display: none;
 }
 
+/* --- Step actions section (#363) --- */
+
+.onboard-qs-editor__preview-note {
+    display: block;
+    margin-top: 6px;
+}
+
+.onboard-qs-editor__preview-note[hidden] {
+    display: none;
+}
+
+.onboard-qs-editor__actions-empty {
+    margin-bottom: 10px;
+}
+
+.onboard-qs-editor__action {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.onboard-qs-editor__action-number {
+    width: 16px;
+    flex-shrink: 0;
+    font-size: 12px;
+    color: #888;
+    text-align: right;
+}
+
+.onboard-qs-editor__action-type {
+    flex: 0 0 auto;
+}
+
+.onboard-qs-editor__action-variable,
+.onboard-qs-editor__action-value {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.onboard-qs-editor__action-unsupported {
+    flex: 1;
+    font-size: 12px;
+    color: #888;
+}
+
+.onboard-qs-editor__action-up,
+.onboard-qs-editor__action-down,
+.onboard-qs-editor__action-delete {
+    background: none;
+    border: none;
+    color: #666;
+    font-size: 10px;
+    line-height: 1;
+    padding: 4px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.onboard-qs-editor__action-delete {
+    color: #cc0000;
+    font-size: 16px;
+}
+
+.onboard-qs-editor__action-up:hover:not(:disabled),
+.onboard-qs-editor__action-down:hover:not(:disabled) {
+    color: #009845;
+}
+
+.onboard-qs-editor__action-up:disabled,
+.onboard-qs-editor__action-down:disabled,
+.onboard-qs-editor__action-delete:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
+
+.onboard-qs-editor__actions-wait {
+    margin: 12px 0 0;
+}
+
 /* ========================================================================
    Import Dialog
    ======================================================================== */

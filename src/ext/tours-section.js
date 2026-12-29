@@ -7,6 +7,7 @@ import { isInvalidSelectorText } from '../util/css-selector';
 import { openTourEditorFor } from '../ui/tour-editor';
 import { SEEN_SCOPE_HELP, SEEN_SCOPE_OPTIONS, seenScopeApplies } from '../tour/seen-scope';
 import { defaultTexts } from '../util/default-texts';
+import { summarizeActions } from '../tour/step-actions';
 
 /**
  * Get the list of objects on the current sheet for dropdown population.
@@ -727,6 +728,41 @@ export function toursSection() {
                                                             },
                                                         },
                                                     },
+                                                    stepActionsGroup: {
+                                                        type: 'items',
+                                                        label: 'Step Actions',
+                                                        items: {
+                                                            actionsSummary: {
+                                                                component: 'text',
+                                                                /**
+                                                                 * Say what the step does before it is shown.
+                                                                 *
+                                                                 * @param {object} step - The step data item.
+                                                                 * @returns {string} The step's actions, as plain text.
+                                                                 */
+                                                                label: (step) =>
+                                                                    summarizeActions(step),
+                                                            },
+                                                            editActionsBtn: {
+                                                                label: 'Edit in tour editor',
+                                                                component: 'button',
+                                                                /**
+                                                                 * Open the tour editor at this step.
+                                                                 *
+                                                                 * @param {object} step - The step data item.
+                                                                 * @param {object} [handler] - The property panel's handler.
+                                                                 * @returns {Promise<void>} Resolves once the editor is open, or given up.
+                                                                 */
+                                                                action(step, handler) {
+                                                                    return openTourEditorFromPanel(
+                                                                        handler?.properties,
+                                                                        handler,
+                                                                        step
+                                                                    );
+                                                                },
+                                                            },
+                                                        },
+                                                    },
                                                 },
                                             },
                                         },
@@ -768,11 +804,12 @@ async function getPanelModel(handler) {
  * is the panel's object. Otherwise the user is told to use the object's own
  * Edit Tours button.
  *
- * @param {object} data - The object's properties, as the panel passes them.
+ * @param {object} [data] - The object's properties, as the panel passes them.
  * @param {object} [handler] - The property panel's handler.
+ * @param {object} [step] - A step from the panel's copy, to open the editor at its actions.
  * @returns {Promise<void>} Resolves once the editor is open, or given up.
  */
-async function openTourEditorFromPanel(data, handler) {
+async function openTourEditorFromPanel(data, handler, step) {
     try {
         let app = handler?.app;
         let model = await getPanelModel(handler);
@@ -787,7 +824,8 @@ async function openTourEditorFromPanel(data, handler) {
             );
             return;
         }
-        await openTourEditorFor({ app, model });
+        const actionsOf = step ? await findStoredPosition(model, step, handler) : null;
+        await openTourEditorFor({ app, model, actionsOf });
     } catch (err) {
         logger.warn('Failed to open the tour editor:', err);
         alert(`The tour editor could not be opened: ${err?.message || err}`);
@@ -873,6 +911,29 @@ function findStoredStep(props, location, item) {
     const atPosition = props.tours?.[location.tourIndex]?.steps?.[location.stepIndex];
     if (atPosition && isSameStep(atPosition, item)) return atPosition;
     return findStepByCId(props, item.cId);
+}
+
+/**
+ * Find where a step the property panel showed is in the stored tours, which
+ * the tour editor shows in the same order.
+ *
+ * @param {object} model - Enigma model of the panel's object.
+ * @param {object} item - Step from the panel's copy.
+ * @param {object} [handler] - The property panel's handler.
+ * @returns {Promise<{tourIndex: number, stepIndex: number}|null>} Position, or null when the step
+ *   isn't found, as for a linked copy, whose own properties have no tours.
+ */
+async function findStoredPosition(model, item, handler) {
+    try {
+        const location = findStepInPanel(item, handler);
+        if (!location) return null;
+        const props = await model.getProperties();
+        const stored = findStoredStep(props, location, item);
+        return stored && findStepInPanel(stored, { properties: props });
+    } catch (err) {
+        logger.warn('Could not find the step to open the tour editor at:', err);
+        return null;
+    }
 }
 
 /**

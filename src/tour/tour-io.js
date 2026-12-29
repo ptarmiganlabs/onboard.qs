@@ -7,7 +7,9 @@
 
 import { generateUUID } from '../util/uuid';
 import { htmlToPlainText } from '../util/markdown';
+import { extractActionFormula } from '../util/expressions';
 import logger from '../util/logger';
+import { SET_VARIABLE, isSettableValue, stepActions } from './step-actions';
 
 /** Current schema version for export files. */
 const EXPORT_VERSION = 1;
@@ -177,6 +179,40 @@ function isPlainText(value) {
 }
 
 /**
+ * Clean the actions of an imported step (#363), in place.
+ *
+ * Only their shape is checked. An action of a type this version doesn't know
+ * is kept as it is, so a tour from a newer version survives being imported
+ * and exported here: the tour runner skips it. A value is kept as written,
+ * since the variable is to be set to exactly that, and is never shown as HTML.
+ *
+ * @param {object} step - Imported step configuration.
+ */
+function cleanImportedActions(step) {
+    if (step.waitForRedraw !== true) delete step.waitForRedraw;
+    const actions = stepActions(step).filter(
+        (action) => action && typeof action === 'object' && !Array.isArray(action)
+    );
+    if (actions.length === 0) {
+        delete step.actions;
+        delete step.waitForRedraw;
+        return;
+    }
+    step.actions = actions;
+    for (const action of actions) {
+        if (action.type !== SET_VARIABLE) continue;
+        if (typeof action.variable === 'string') {
+            action.variable = htmlToPlainText(action.variable);
+        } else {
+            delete action.variable;
+        }
+        const value = extractActionFormula(action.value) ?? action.value;
+        if (isSettableValue(value)) action.value = String(value);
+        else delete action.value;
+    }
+}
+
+/**
  * Sanitize imported data by stripping HTML from all plain-text string fields.
  *
  * This mutates the validated data in place. Fields that are rendered through
@@ -218,6 +254,7 @@ function sanitizeImportData(data) {
                         step[field] = htmlToPlainText(step[field]);
                     }
                 }
+                cleanImportedActions(step);
             }
         }
     }

@@ -64,7 +64,7 @@ before(async () => {
                 setup(build) {
                     build.onResolve({ filter: /^driver\.js$/ }, () => ({ path: fakeDriverPath }));
                     build.onResolve({ filter: /^\.\.?\// }, (args) =>
-                        [runnerPath, helpersPath].includes(args.importer) &&
+                        path.dirname(args.importer) === path.dirname(runnerPath) &&
                         stubbedImports.includes(args.path)
                             ? { path: stubsPath }
                             : undefined

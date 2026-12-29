@@ -1,7 +1,7 @@
 /**
  * Tests for the property panel's buttons in src/ext/tours-section.js:
- * "Edit in Markdown editor" on a step and "Open tour editor" on the Tours
- * section.
+ * "Edit in Markdown editor" on a step, "Open tour editor" on the Tours
+ * section, and "Edit in tour editor" under a step's actions.
  *
  * Sense calls a panel button's action with the item it belongs to and the
  * panel's handler, whose `properties` is the panel's own copy of the
@@ -29,6 +29,7 @@ const panelStubbedImports = ['../ui/markdown-editor-dialog', '../ui/tour-editor'
 let section;
 let editDescription;
 let openEditor;
+let editActions;
 const alerts = [];
 
 before(async () => {
@@ -56,11 +57,11 @@ before(async () => {
                 name: 'stubs',
                 setup(build) {
                     build.onResolve({ filter: /^\.\.?\// }, (args) => {
-                        if (args.importer !== sectionPath) return undefined;
-                        if (panelStubbedImports.includes(args.path))
-                            return { path: panelStubsPath };
                         if (args.path === '../util/logger') return { path: stubsPath };
-                        return undefined;
+                        return args.importer === sectionPath &&
+                            panelStubbedImports.includes(args.path)
+                            ? { path: panelStubsPath }
+                            : undefined;
                     });
                 },
             },
@@ -72,6 +73,7 @@ before(async () => {
     const definition = section.toursSection();
     editDescription = find(definition, 'editDescriptionBtn').action;
     openEditor = find(definition, 'openTourEditorBtn').action;
+    editActions = find(definition, 'editActionsBtn').action;
 });
 
 beforeEach(() => {
@@ -350,4 +352,68 @@ test('Remember "seen" for shows only when an auto-started tour is shown once, an
     assert.equal(seenScope.show({ autoStart: true }), true);
     assert.equal(seenScope.show({ autoStart: true, showOnce: false }), false);
     assert.equal(seenScope.show({ autoStart: false, showOnce: true }), false);
+});
+
+test('Step Actions shows what the step does, as plain text (#363)', () => {
+    const summary = find(section.toursSection(), 'actionsSummary');
+    assert.equal(summary.component, 'text');
+    assert.match(summary.label({ popoverTitle: 'One' }), /^No actions\./);
+    assert.equal(
+        summary.label({
+            actions: [{ type: 'setVariable', variable: '<b>vYear</b>', value: '=Max(Year)' }],
+        }),
+        '1. Set bvYear/b to =Max(Year)'
+    );
+});
+
+test('Edit in tour editor opens the editor at the step, though no cId is stored (#363)', async () => {
+    const a = makeObject('objA');
+    const b = makeObject('objB');
+    section.extensionState.model = b.model;
+    const handler = handlerFor(a, [a, b]);
+
+    await editActions(handler.properties.tours[0].steps[1], handler);
+
+    assert.equal(section.tourEditors.length, 1);
+    assert.equal(section.tourEditors[0].model, a.model);
+    assert.equal(section.tourEditors[0].app, handler.app);
+    assert.deepEqual(section.tourEditors[0].actionsOf, { tourIndex: 0, stepIndex: 1 });
+});
+
+test('Edit in tour editor follows a step that moved, and opens as usual when it is gone (#363)', async () => {
+    const a = makeObject('objA', [
+        { cId: 'c1', selectorType: 'none', popoverTitle: 'First' },
+        { cId: 'c2', selectorType: 'none', popoverTitle: 'Second' },
+    ]);
+    const handler = handlerFor(a, [a]);
+    const second = handler.properties.tours[0].steps[1];
+    a.stored.tours[0].steps.unshift({ cId: 'c0', selectorType: 'none', popoverTitle: 'New' });
+    await editActions(second, handler);
+    assert.deepEqual(section.tourEditors.at(-1).actionsOf, { tourIndex: 0, stepIndex: 2 });
+
+    a.stored.tours[0].steps.pop();
+    await editActions(second, handler);
+    assert.equal(section.tourEditors.at(-1).actionsOf, null);
+
+    // A linked copy of a master item has no tours of its own
+    delete a.stored.tours;
+    await editActions(second, handler);
+    assert.equal(section.tourEditors.at(-1).actionsOf, null);
+
+    a.model.getProperties = async () => {
+        throw new Error('engine gone');
+    };
+    await editActions(second, handler);
+    assert.equal(section.tourEditors.length, 4);
+    assert.equal(section.tourEditors.at(-1).actionsOf, null);
+    assert.equal(alerts.length, 0);
+});
+
+test('Edit in tour editor without a handler says where else to edit (#363)', async () => {
+    const a = makeObject('objA');
+    section.extensionState.model = a.model;
+    section.extensionState.app = { name: 'app' };
+    await editActions(clone(a.stored.tours[0].steps[0]), undefined);
+    assert.equal(section.tourEditors.length, 0);
+    assert.match(alerts[0], /Edit Tours button/);
 });

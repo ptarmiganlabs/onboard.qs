@@ -167,3 +167,53 @@ test('a formula is kept as typed, but a lone "=" is not saved as an empty formul
     // So wrapExpressions() never stores { qValueExpression: { qExpr: '' } }
     assert.equal(wrapIfValueExpression(readNumberOrFormula('=', opacity)), 60);
 });
+
+test("an action's formula stays plain =text when saved, so the engine leaves it alone (#363)", () => {
+    const actions = [
+        { type: 'setVariable', variable: 'vYear', value: '=Year(Today())' },
+        { type: 'setVariable', variable: 'vMeasure', value: 'Margin' },
+    ];
+    const tours = [{ tourId: 't1', steps: [{ popoverTitle: 'One', actions: clone(actions) }] }];
+    wrapExpressions(tours);
+    assert.deepEqual(tours[0].steps[0].actions, actions);
+});
+
+test('the editor shows an action formula stored as an expression object as =text (#363)', () => {
+    /**
+     * A tour with one step holding actions with these values.
+     *
+     * @param {unknown[]} values - The actions' values.
+     * @returns {object[]} The tours.
+     */
+    const tours = (values) => [
+        { steps: [{ actions: values.map((value) => ({ type: 'setVariable', value })) }] },
+    ];
+    const shown = tours(['2026', 7, 'plain', '=stored as text']);
+    overlayExpressions(
+        shown,
+        tours([
+            { qStringExpression: { qExpr: 'Year(Today())' } },
+            { qValueExpression: { qExpr: '3+4' } },
+            'plain',
+            '=stored as text',
+        ])
+    );
+    assert.deepEqual(
+        shown[0].steps[0].actions.map((action) => action.value),
+        ['=Year(Today())', '=3+4', 'plain', '=stored as text']
+    );
+});
+
+test('actions that are not a list, or hold anything else, are left as they are (#363)', () => {
+    for (const actions of ['x', null, { a: 1 }, [null, 'x', 7]]) {
+        const tours = [{ steps: [{ actions: clone(actions) }] }];
+        overlayExpressions(tours, [
+            { steps: [{ actions: [{ value: { qStringExpression: '=1' } }] }] },
+        ]);
+        wrapExpressions(tours);
+        assert.deepEqual(tours[0].steps[0].actions, actions);
+    }
+    const tours = [{ steps: [{ actions: [{ value: 'kept' }] }] }];
+    overlayExpressions(tours, [{ steps: [{ actions: 'x' }] }]);
+    assert.deepEqual(tours[0].steps[0].actions, [{ value: 'kept' }]);
+});

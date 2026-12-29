@@ -26,6 +26,9 @@ export const runTour = async (tour) => {
     return {};
 };
 
+/** Do nothing: a recorded tour has no start under way. */
+export const cancelStart = () => {};
+
 /**
  * Report whether a tour version counts as seen.
  *

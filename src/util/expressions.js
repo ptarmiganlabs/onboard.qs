@@ -172,6 +172,19 @@ export function extractValueExpression(value) {
 }
 
 /**
+ * Read a formula from the value of a step's action, when it is stored as an
+ * expression object. An action's formula is kept as plain `=expr` text, which
+ * the engine leaves alone until the step is shown. A tour written through the
+ * engine API can have it as a qStringExpression or qValueExpression instead.
+ *
+ * @param {unknown} value - The action's value.
+ * @returns {string|null} Formula prefixed with '=', or null for any other value.
+ */
+export function extractActionFormula(value) {
+    return extractExpression(value) ?? extractValueExpression(value);
+}
+
+/**
  * Wrap '='-prefixed values as expressions across all expression-capable
  * fields in a tours array, before the tours are saved: text fields as
  * `qStringExpression`, number fields as `qValueExpression`.
@@ -232,9 +245,25 @@ export function overlayExpressions(editorTours, propTours) {
                     STEP_NUMBER_EXPR_FIELDS,
                     extractValueExpression
                 );
+                overlayActions(editorStep.actions, propStep.actions);
             }
         }
     }
+}
+
+/**
+ * Copy the formulas stored as expression objects in a step's actions onto the
+ * editor's copy of them.
+ *
+ * @param {unknown} editorActions - The editor's actions of the step.
+ * @param {unknown} propActions - The stored actions of the step.
+ */
+function overlayActions(editorActions, propActions) {
+    if (!Array.isArray(editorActions) || !Array.isArray(propActions)) return;
+    editorActions.forEach((action, i) => {
+        const formula = extractActionFormula(propActions[i]?.value);
+        if (action && formula !== null) action.value = formula;
+    });
 }
 
 /**

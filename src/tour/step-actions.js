@@ -1,0 +1,252 @@
+/**
+ * Step actions — what a tour step does before it is shown (#363).
+ *
+ * A step holds them as `actions`, a list run in order:
+ *
+ *     actions: [{ type: 'setVariable', variable: 'vMeasure', value: 'Margin' }]
+ *
+ * A value that starts with `=` is a formula. It is stored as plain text, not
+ * as a qStringExpression, so the engine leaves it alone in the layout, and it
+ * is evaluated when the step is shown, as Qlik's own buttons do it.
+ *
+ * Tours can come from an imported file, so nothing here trusts the shape of
+ * an action: one that can't be run is logged and skipped, and the tour goes on.
+ *
+ * @module tour/step-actions
+ */
+
+import logger from '../util/logger';
+import { TimeoutError, withTimeout } from './with-timeout';
+
+/** The type of an action that sets a Qlik variable. */
+export const SET_VARIABLE = 'setVariable';
+
+/**
+ * The types of action a step can have, as the tour editor offers them.
+ *
+ * @type {Array<{value: string, label: string}>}
+ */
+export const ACTION_TYPE_OPTIONS = [{ value: SET_VARIABLE, label: 'Set variable' }];
+
+/**
+ * Whether the tour editor turns "Wait for the target object to redraw" on
+ * when a step with a Sheet Object target gets its first action.
+ *
+ * @type {boolean}
+ */
+export const WAIT_FOR_REDRAW_BY_DEFAULT = true;
+
+/**
+ * How long one action may take before the tour goes on without it.
+ *
+ * @type {number}
+ */
+export const ACTION_TIMEOUT_MS = 5000;
+
+/**
+ * Whether a value is a formula, to be evaluated when the step is shown.
+ *
+ * @param {unknown} value - An action's value.
+ *
+ * @returns {boolean} True for text that starts with '='.
+ */
+export function isFormula(value) {
+    return typeof value === 'string' && value.startsWith('=');
+}
+
+/**
+ * The actions of a step.
+ *
+ * @param {object|null|undefined} step - Step configuration from a tour.
+ *
+ * @returns {Array<unknown>} The step's actions, or an empty list. An entry can be anything.
+ */
+export function stepActions(step) {
+    return Array.isArray(step?.actions) ? step.actions : [];
+}
+
+/**
+ * Whether a step's target is a Sheet Object, the only kind of target that
+ * can be waited for. A step saved without a target type has that one.
+ *
+ * @param {object} step - Step configuration from a tour.
+ *
+ * @returns {boolean} False for a CSS selector or a standalone dialog.
+ */
+export function targetsObject(step) {
+    return (step.selectorType || 'object') === 'object';
+}
+
+/**
+ * Whether a step's popover waits until its target has redrawn. Only a step
+ * with actions waits: without them nothing has changed on the sheet.
+ *
+ * @param {object|null|undefined} step - Step configuration from a tour.
+ *
+ * @returns {boolean} True if the popover is to wait.
+ */
+export function waitsForRedraw(step) {
+    return step?.waitForRedraw === true && stepActions(step).length > 0;
+}
+
+/**
+ * Say what an action does, for the log and the property panel.
+ *
+ * @param {unknown} action - The action, of any shape.
+ *
+ * @returns {string} Plain text, such as `Set vMeasure to Margin`.
+ */
+export function describeAction(action) {
+    if (action?.type !== SET_VARIABLE) return 'Unsupported action';
+    const { variable, value } = action;
+    const name = typeof variable === 'string' && variable.trim() !== '' ? variable : '(no name)';
+    if (value === '') return `Set ${name} to an empty text`;
+    return `Set ${name} to ${isSettableValue(value) ? value : '(no value)'}`;
+}
+
+/**
+ * The longest text the property panel shows for one action.
+ *
+ * @type {number}
+ */
+const SUMMARY_LENGTH = 100;
+
+/**
+ * Say what a step does before it is shown, for the property panel.
+ *
+ * Without `<` and `>`, so nothing in an imported tour can be taken for HTML,
+ * however Sense puts the text on the page.
+ *
+ * @param {object|null|undefined} step - Step configuration from a tour.
+ *
+ * @returns {string} Plain text.
+ */
+export function summarizeActions(step) {
+    const actions = stepActions(step).map((action, i) => {
+        const text = describeAction(action).replace(/[<>]/g, '');
+        const cut = text.length > SUMMARY_LENGTH ? `${text.slice(0, SUMMARY_LENGTH)}…` : text;
+        return `${i + 1}. ${cut}`;
+    });
+    if (actions.length === 0) {
+        return 'No actions. A step can set variables before it is shown.';
+    }
+    const wait = waitsForRedraw(step) && targetsObject(step);
+    return `${actions.join(' ')}${wait ? ' Then waits for the target object to redraw.' : ''}`;
+}
+
+/**
+ * Whether a variable can be set to a value.
+ *
+ * @param {unknown} value - An action's value.
+ *
+ * @returns {boolean} True for text, numbers and booleans.
+ */
+export function isSettableValue(value) {
+    return ['string', 'number', 'boolean'].includes(typeof value);
+}
+
+/**
+ * The text a variable is to be set to.
+ *
+ * The formula is checked first, because evaluate() gives a message as its
+ * result for a formula that can't be parsed, and that would end up in the
+ * variable.
+ *
+ * @param {unknown} value - The action's value.
+ * @param {object} app - The app, with checkExpression() and evaluate().
+ *
+ * @returns {Promise<string>} The value as text. Rejects if there is none to set.
+ */
+async function resolveValue(value, app) {
+    if (!isSettableValue(value)) throw new Error('it has no value to set');
+    if (!isFormula(value)) return String(value);
+
+    const formula = value.slice(1);
+    if (formula.trim() === '') throw new Error('its formula is empty');
+    const check = await app.checkExpression(formula);
+    if (check?.qErrorMsg) throw new Error(`its formula is not valid: ${check.qErrorMsg}`);
+    return String(await app.evaluate(formula));
+}
+
+/**
+ * Set a variable to a text, or to what a formula gives now.
+ *
+ * @param {object} action - The action.
+ * @param {string} action.variable - Name of the variable.
+ * @param {string|number|boolean} action.value - Text to set, or a formula starting with '='.
+ * @param {object} context - What the action runs in.
+ * @param {object} context.app - The app.
+ * @param {() => boolean} context.isWanted - Whether the action is still to have an effect.
+ *
+ * @returns {Promise<void>} Resolves once the variable is set. Rejects if it can't be.
+ */
+async function setVariable({ variable, value }, { app, isWanted }) {
+    if (typeof variable !== 'string' || variable.trim() === '') {
+        throw new Error('it has no variable name');
+    }
+    const text = await resolveValue(value, app);
+    if (!isWanted()) return;
+    // enigma.js rejects with "Object not found" for a variable the app doesn't have
+    const handle = await app.getVariableByName(variable.trim());
+    if (!handle) throw new Error('the app has no variable with that name');
+    if (!isWanted()) return;
+    await handle.setStringValue(text);
+}
+
+/**
+ * What runs each type of action. A Map, because the type can come from an
+ * imported file, and `constructor` is in every plain object.
+ *
+ * @type {Map<unknown, (action: object, context: {app: object, isWanted: () => boolean}) => Promise<void>>}
+ */
+const runners = new Map([[SET_VARIABLE, setVariable]]);
+
+/**
+ * Run a step's actions, one at a time and in order.
+ *
+ * An action that fails is logged and skipped. One that takes too long ends
+ * the list, because the engine is then unlikely to answer the next one
+ * either. Nothing is set once isWanted() says no, or by an answer that comes
+ * after an action was given up. The caller checks isWanted() afterwards.
+ *
+ * @param {object} step - Step configuration from a tour.
+ * @param {object} context - What the actions run in.
+ * @param {object} context.app - The app.
+ * @param {() => boolean} context.isWanted - Whether the step is still to be shown.
+ * @param {string} context.label - Names the step in the log, such as `Tour "Demo", step 2`.
+ *
+ * @returns {Promise<boolean>} True if any action was carried out, so the sheet can have changed.
+ */
+export async function runStepActions(step, { app, isWanted, label }) {
+    let changed = false;
+    for (const [index, action] of stepActions(step).entries()) {
+        if (!isWanted()) break;
+        const name = `${label}, action ${index + 1}`;
+        const run = runners.get(action?.type);
+        if (!run) {
+            logger.warn(`${name} was skipped: this version has no action of its type`);
+            continue;
+        }
+
+        let givenUp = false;
+        const context = {
+            app,
+            /**
+             * Whether this action may still change something in the app.
+             *
+             * @returns {boolean} False once it was given up, or the step is no longer wanted.
+             */
+            isWanted: () => !givenUp && isWanted(),
+        };
+        try {
+            await withTimeout(() => run(action, context), ACTION_TIMEOUT_MS);
+            changed = true;
+        } catch (err) {
+            givenUp = true;
+            logger.warn(`${name} was skipped (${describeAction(action)}):`, err);
+            // What the actions before it did still counts
+            if (err instanceof TimeoutError) break;
+        }
+    }
+    return changed;
+}
