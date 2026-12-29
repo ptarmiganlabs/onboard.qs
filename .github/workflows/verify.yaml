@@ -1,0 +1,80 @@
+# Lint, the format check, the tests and a production build, on every pull request and on
+# every push to main. Releases are made in ci.yaml.
+#
+# The pushes matter too: two pull requests can each pass on their own and still break
+# main together.
+name: verify
+
+on:
+    # No paths filter. A pull request that a filter leaves out reports no check at all,
+    # and one whose required check never reports cannot be merged.
+    pull_request:
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+permissions: {}
+
+# A new push to a pull request cancels the run of the one before it. Every other run has
+# a group of its own through run_id: keyed on github.ref, pushes to main would share a
+# group, and GitHub cancels the waiting run of a group when a third one arrives.
+concurrency:
+    group: verify-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+    cancel-in-progress: true
+
+jobs:
+    verify:
+        # A ruleset can require this job by its name, as an exact string. Renamed, the
+        # required check would wait for a name that never reports, and block every pull
+        # request.
+        name: Lint, test and package
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: read
+        env:
+            # The Chrome that comes with the runner, for the browser tests and README.pdf.
+            # puppeteer's own is not downloaded: see "Pin npm".
+            PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  # Nothing here pushes, so the token is not left in .git/config.
+                  persist-credentials: false
+
+            - name: Setup Node.js
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version-file: .nvmrc
+                  package-manager-cache: false
+
+            # npm 12 runs no install scripts of dependencies unless package.json allows
+            # them, and nothing here needs one: puppeteer's would download a second Chrome.
+            - name: Pin npm
+              run: npm install -g npm@12.0.2 # zizmor: ignore[adhoc-packages] -- exact version, see above
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Lint
+              run: npm run lint
+
+            - name: Check formatting
+              run: npm run format:check
+
+            # The browser tests skip themselves when Chrome does not start, and a skipped test
+            # does not fail the run. So this step passes only when no test was skipped.
+            - name: Test
+              run: |
+                  set -o pipefail
+                  npm test | tee "$RUNNER_TEMP/tests.log"
+                  grep -qE '^(ℹ|#) skipped 0$' "$RUNNER_TEMP/tests.log" || {
+                      echo "::error::Some tests were skipped, or the summary is missing. Did Chrome start?"
+                      exit 1
+                  }
+
+            # The tests read the build's configuration but do not run the build. An update
+            # that breaks the build, or the making of README.pdf, shows here.
+            - name: Package
+              run: npm run pack:prod
