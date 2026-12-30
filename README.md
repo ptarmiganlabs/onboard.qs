@@ -50,6 +50,7 @@ _Maintained by [Göran Sander](https://github.com/mountaindude) and supported by
 - **Sheet object targeting** — select any object on the current sheet from a dropdown. The extension resolves the correct DOM element at runtime.
 - **Custom CSS selector targeting** — target any DOM element (toolbar buttons, header items, other extensions) with a raw CSS selector.
 - **Markdown descriptions** — step descriptions support Markdown: **bold**, _italic_, [links](url), ![images](url), lists, blockquotes, inline code, and more.
+- **Step actions** — a step can set Qlik variables before it is shown, for example to switch the measure in a chart, and wait for the chart to redraw. See [Step Actions](#step-actions).
 - **Auto-start with show-once** — tours can launch automatically when the sheet loads and remember whether the user has already seen them.
 - **Theme presets & color pickers** — choose from four built-in presets (Default, The Lean Green Machine, Corporate Blue, Corporate Gold) or override every color individually. Font sizes, border radii, font weight, and font family are all configurable.
 - **Configurable appearance** — button label, style (primary/secondary/minimal/outlined/pill), horizontal & vertical alignment, progress indicator, keyboard navigation, overlay colour, stage padding/radius, popover button text.
@@ -299,6 +300,39 @@ Some settings stay as they were when the tour started, with the setting on too: 
 | Popover side        | Dropdown          | `Bottom`       | `Top`, `Bottom`, `Left`, `Right`                                                          |
 | Popover align       | Dropdown          | `Center`       | `Start`, `Center`, `End`                                                                  |
 | Disable interaction | Boolean           | `true`         | Prevent clicks on the highlighted element during this step                                |
+| Step actions        | List              | —              | What the tour does before it shows the step, see [Step Actions](#step-actions)            |
+
+### Step Actions
+
+A step can set Qlik variables just before it is shown. If a chart uses the variable, for example to choose its measure, each step can show the chart in another way.
+
+Add the actions in the tour editor, under **Step actions** at the end of the step's details. The property panel lists a step's actions, and its **Edit in tour editor** button opens the editor at that step.
+
+| Setting                                                         | Description                                                                                                                                                                           |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Type                                                            | `Set variable`                                                                                                                                                                        |
+| Variable                                                        | The variable's name. The field suggests the app's variables and takes any other name too                                                                                              |
+| Value                                                           | A value starting with `=` is a formula, evaluated when the step is about to be shown. Any other value is set as written                                                               |
+| Wait for the target object to redraw before showing the popover | For steps with a sheet object as target. The popover is shown once the object has its new values and has been drawn, or after 5 seconds. Turned on when you add a step's first action |
+
+For example, with a bar chart whose measure is `=$(vMeasure)`:
+
+| Step | Variable   | Value            | The chart shows                                       |
+| ---- | ---------- | ---------------- | ----------------------------------------------------- |
+| 1    | `vMeasure` | `Sum(Sales)`     | Sales                                                 |
+| 2    | `vMeasure` | `Sum(Margin)`    | Margin                                                |
+| 2    | `vYear`    | `=Max({1} Year)` | Margin for the last year, if the measure uses `vYear` |
+
+How they run:
+
+- **In order, one at a time**, before the step's popover appears. A step hidden by its show condition runs none.
+- **Each time the user moves to the step.** **Previous** runs the actions of the step it goes back to. It doesn't undo those of the step being left, so give each step the actions it needs to look right on its own.
+- **Nothing is put back when the tour ends.** The variables keep the values the tour gave them.
+- **A failed action is skipped.** If the variable doesn't exist, or the formula isn't valid or uses a field the app doesn't have, the browser's console says so and the tour carries on. A misspelt field inside a set modifier, or in a formula with a `$(…)`, isn't noticed, and the variable gets whatever Qlik makes of the formula. If the engine hasn't answered after 5 seconds, the rest of the step's actions are skipped as well.
+- **A formula's result is set as text**, formatted as the app formats numbers: in an app with a decimal comma, `=1/2` can become `0,5`. Qlik's own button does the same. Where that matters, use `Num()` to choose the format.
+- **Preview This Step runs the actions too**, and closing the preview doesn't change the variables back.
+
+A step's own title and description are evaluated before its actions run. For them to use the new values, turn on the tour's [Update expressions at each step](#update-expressions-at-each-step).
 
 ### Step Dialog Size
 
@@ -682,6 +716,8 @@ If your dashboard includes customized theme or widget styling, an **Include them
 During import, an optional **Import theme settings** toggle lets you also overwrite the current theme/widget configuration with the values from the import file.
 
 Tour names, step titles and button texts keep their characters on import, `<`, `>` and `&` included. HTML tags in them are removed, so a `<` directly followed by a letter starts a tag: `Actual<Budget` is imported as `Actual`. Write `Actual < Budget` instead.
+
+[Step actions](#step-actions) are exported and imported with their steps. The variables themselves aren't: create them in the app you import into, or the tour skips the actions that set them. An action of a type this version doesn't know is kept and skipped.
 
 Up to version 1.10.2, a name or text that contained a `<` was imported with `&lt;`, `&gt;` and `&amp;` in place of those characters, and the tour menus show them that way. To repair such a tour, import the same file again with **Replace Matching**: it recognises the old name and replaces the tour. Or retype the text.
 

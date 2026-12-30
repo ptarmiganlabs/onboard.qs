@@ -37,12 +37,15 @@ export const getObjectSelectorSync = (_platformType, objectId) => `.qv-object-${
  */
 export const detectPlatformType = () => 'client-managed';
 
+/** The sheet on screen. A test that moves to another sheet sets its id, and sets it back. */
+export const sheet = { id: 'sheet1' };
+
 /**
- * Return a platform adapter whose current sheet is always the test sheet.
+ * Return a platform adapter whose current sheet is the one in `sheet`.
  *
  * @returns {{getCurrentSheetId: () => string}} Platform adapter.
  */
-export const getPlatformAdapter = () => ({ getCurrentSheetId: () => 'sheet1' });
+export const getPlatformAdapter = () => ({ getCurrentSheetId: () => sheet.id });
 
 /** @type {Array<Array<any>>} The arguments of each markTourSeen() call, oldest first. */
 export const seen = [];
@@ -79,6 +82,17 @@ export const ensureTabVisibleSync = () => {};
  * @returns {Promise<null>} No element.
  */
 export const ensureTabVisible = async () => null;
+
+/** @type {Map<string, object>} The elements on the sheet, by the selector that finds them. */
+export const elements = new Map();
+
+/**
+ * Give the element for a selector, or report at once that it never appears.
+ *
+ * @param {string} selector - CSS selector.
+ * @returns {Promise<object|null>} The element, or null.
+ */
+export const waitForElement = async (selector) => elements.get(selector) ?? null;
 
 /** Logger that keeps warnings and errors, so tests can check them. */
 const logger = {

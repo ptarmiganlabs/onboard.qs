@@ -64,6 +64,14 @@ classDiagram
         +string dialogSize
         +number customDialogWidth
         +number customDialogHeight
+        +Array~Action~ actions
+        +boolean waitForRedraw
+    }
+
+    class Action {
+        +string type
+        +string variable
+        +string value
     }
 
     class Widget {
@@ -93,6 +101,7 @@ classDiagram
     ExtensionLayout --> Widget : widget
     ExtensionLayout --> Theme : theme
     Tour --> Step : steps[]
+    Step --> Action : actions[]
 ```
 
 ### Step selector types
@@ -138,6 +147,9 @@ sequenceDiagram
         end
     end
 
+    opt The first step has actions
+        TR->>QE: Run them, as for a later step
+    end
     TR->>TB: ensureTabVisible(firstStep.objectId) [if in tab container]
     Note over TB: Click tab button + poll DOM until element appears
     TR->>DJ: driver({steps, ...config})
@@ -151,10 +163,25 @@ sequenceDiagram
             TR->>QE: getLayout() of the tour's object
             QE-->>TR: Tours evaluated with the current selections
             TR->>TR: buildDriverSteps(current tour), find the step to move to
-            TR->>DJ: setConfig({...config, steps, button and progress texts})
+        end
+        opt The step has actions
+            loop Each action, in order
+                TR->>QE: checkExpression(), evaluate() [if the value is a formula]
+                TR->>QE: getVariableByName(), setStringValue()
+            end
+            opt reevaluateEachStep is on
+                TR->>QE: getLayout() again, for the step's new text
+            end
         end
         TR->>TB: ensureTabVisible(nextStep.objectId) [if in tab container]
         Note over TB: Switch tab + wait for element before advancing
+        opt The step has actions and waitForRedraw
+            TR->>QE: getObject(target).getLayout()
+            Note over TR: Wait until the target's DOM is still
+        end
+        opt reevaluateEachStep is on
+            TR->>DJ: setConfig({...config, steps, button and progress texts})
+        end
         TR->>DJ: moveTo(index of the step to move to)
         DJ->>DJ: Lazy element resolution via () => document.querySelector(css)
     end
@@ -191,6 +218,42 @@ Moving past either end does what the popover offered when the user clicked:
 - **Previous** shows the current step again, with **Previous** disabled, if every earlier step has been hidden. If the current step is hidden too, the tour stays where it is.
 
 driver.js keeps one state for all its instances, so after every await `move()` checks that its tour is still the one running (`activeTour` and `isActive()`), not one the user started after closing it. An error while preparing a move is logged, and the tour moves with the steps it has rather than stay on the current one. If the layout can't be read, or no longer has the tour, the tour keeps the steps it had. The tour's own show condition is not checked again: a running tour isn't closed because it would now be hidden.
+
+### Step actions
+
+A step can change the app before it is shown. Its `actions` are a list, run in order:
+
+```json
+{
+    "popoverTitle": "Margin",
+    "targetObjectId": "abc123",
+    "actions": [
+        { "type": "setVariable", "variable": "vMeasure", "value": "Sum(Margin)" },
+        { "type": "setVariable", "variable": "vYear", "value": "=Max({1} Year)" }
+    ],
+    "waitForRedraw": true
+}
+```
+
+| Module                    | What it does                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `tour/step-actions.js`    | `runStepActions()` runs a step's actions, with one function per action type in `runners`. Also the panel's summary |
+| `tour/wait-for-redraw.js` | `waitForRedraw()` waits for the target object's new layout, and then until its DOM has been still for 250 ms       |
+| `tour/step-preview.js`    | `prepareStepPreview()` does the same for one step, for the tour editor's preview                                   |
+| `tour/variable-list.js`   | `listVariables()` gives the names the tour editor suggests, through a session object that is removed again         |
+| `tour/with-timeout.js`    | `withTimeout()` gives up on an engine call that doesn't answer                                                     |
+
+**Formulas.** A value starting with `=` is stored as plain text, not as a `qStringExpression`. The engine would evaluate that in the layout, before the step's turn, and the result would no longer say it came from a formula. `runStepActions()` evaluates it when the step is about to be shown, as Qlik's own button does. It calls `checkExpression()` first, because `evaluate()` returns the error message of a formula it can't parse as if it were the result, and that text would end up in the variable. The check gives no error message for a field the app doesn't have, but lists it in `qBadFieldNames`, and the action is then skipped too. Names of variables and master measures aren't listed there. The engine doesn't list a misspelt field in a set modifier, or in a formula with a `$(…)`, so such a formula is evaluated. A stored action value that is an expression object anyway, written through the engine API, is shown as `=text` in the editor, and saved that way.
+
+**When they run.** `move()` and the start of the tour both use `prepareStep()`. It runs the actions once the step to show is known, so a step hidden by its show condition runs none. With `reevaluateEachStep` on, it then reads the tour again, and the step shows the text its own actions gave it. After a wait for a redraw it reads the tour once more, for a selection made in the meantime. A step that hides itself that way is still shown, since its actions have already been run. The first step's actions run before `drive()`. A step that is only shown again, by `refreshRunningTour()` or because **Previous** has nowhere to go, runs none.
+
+**When something goes wrong.** An action that fails is logged and skipped, and so is one with an unknown type or a missing field. An action with no answer after `ACTION_TIMEOUT_MS` (5 seconds) is given up, with the rest of that step's actions, and the step is shown, with what the actions before it changed. Closing the tour, or leaving the sheet, stops the actions not yet run: whether the step is still wanted is checked before each engine call that changes something.
+
+**Starting.** While the first step's actions run, nothing is on screen, so `anotherTourRunning()` can't see the tour through driver.js. `startClaim` stands for it meanwhile, so no other tour starts on top. Only the start that made the claim releases it, whether it succeeds, fails or times out. `closeTourForSheet()` cancels it when its sheet is left, `endAutoStartVisit()` when the sheet goes into edit mode, and a claim whose sheet is no longer open blocks nothing.
+
+**The app.** The actions use `extensionState.app`, taken once when the tour starts. If it is missing, or isn't the app the tour belongs to, the tour runs without its actions and logs one warning.
+
+To add an action type, add its function to `runners` and its label to `ACTION_TYPE_OPTIONS` in `tour/step-actions.js`, its text to `describeAction()`, its fields to `buildActionRow()` in `ui/tour-editor.js`, and its cleaning to `cleanImportedActions()` in `tour/tour-io.js`.
 
 ## Auto-start tours
 
@@ -338,9 +401,9 @@ flowchart TD
 
 Tab switching is integrated at three points in `tour-runner.js`:
 
-1. **First step** — Before creating the driver.js instance with `driver()` and calling `drive()`, `runTour()` calls `await ensureTabVisible()` for the first step. This is critical because driver.js's `element()` function is synchronous and cannot wait for async tab rendering.
+1. **First step** — Before creating the driver.js instance with `driver()` and calling `drive()`, `runTour()` calls `await ensureTabVisible()` for the first step, after its [actions](#step-actions). This is critical because driver.js's `element()` function is synchronous and cannot wait for async tab rendering.
 
-2. **Step navigation** — `onNextClick` and `onPrevClick` both call the async `move()`. It finds the step to move to, calls `await ensureTabVisible()` for it, then calls `moveTo(index)` once the element is in the DOM.
+2. **Step navigation** — `onNextClick` and `onPrevClick` both call the async `move()`. It finds the step to move to, runs its actions, calls `await ensureTabVisible()` for it, then calls `moveTo(index)` once the element is in the DOM.
 
 3. **Element resolution fallback** — Each step's `element()` function calls `ensureTabVisibleSync()` as a best-effort synchronous fallback. This handles edge cases like keyboard navigation where the async callbacks may not fire.
 
@@ -359,7 +422,7 @@ The tour editor's object dropdown has no such suffix. It lists the objects from 
 
 ## Tour editor (edit mode)
 
-The tour editor is a full-screen modal overlay (`ui/tour-editor.js`) that opens when the user clicks "Edit Tours" in the extension placeholder, or "Open tour editor" at the top of the property panel's Tours section.
+The tour editor is a full-screen modal overlay (`ui/tour-editor.js`) that opens when the user clicks "Edit Tours" in the extension placeholder, or "Open tour editor" at the top of the property panel's Tours section. "Edit in tour editor", under a step's **Step Actions** in the property panel, opens it at that step.
 
 ```mermaid
 flowchart TD
@@ -367,7 +430,7 @@ flowchart TD
         H[Header: Export / Import / Save / Cancel]
         TL[Tour List Panel<br/>Add, rename, delete tours]
         SL[Step List Panel<br/>Add, reorder, delete steps]
-        SF[Step Form Panel<br/>Title, description, target object,<br/>selector type, popover settings]
+        SF[Step Form Panel<br/>Title, description, target object,<br/>selector type, popover settings,<br/>step actions]
         PV[Live Preview<br/>highlightStep&#40;&#41;]
     end
 
@@ -381,7 +444,7 @@ flowchart TD
 
 1. **Open** — Deep-clones `layout.tours` to avoid mutating live properties.
 2. **Edit** — User adds/removes tours and steps, configures each step's target object, title, description, popover position.
-3. **Preview** — "Preview This Step" hides the editor and calls `highlightStep()`, which creates a temporary driver.js highlight on the actual Qlik object. Auto-dismisses after 5 seconds, or at the first click or Escape.
+3. **Preview** — "Preview This Step" hides the editor and calls `highlightStep()`, which creates a temporary driver.js highlight on the actual Qlik object. Auto-dismisses after 5 seconds, or at the user's first click or Escape; the click from code that opens the object's tab doesn't count. A step with actions runs them first, and the 5 seconds start once it is shown. Dismissing the preview meanwhile stops the actions not yet run. The preview doesn't change the variables back, and a note under the button says so.
 4. **Save** — Writes the modified tours back via `model.getProperties()` → mutate → `model.setProperties()`.
 5. **Cancel** — Closes the editor without saving. Cancel and Escape both ask for confirmation first if there are unsaved changes: tours that differ from when the editor opened, or an imported theme not yet saved. Confirming discards the changes.
 
@@ -422,6 +485,8 @@ The file is downloaded as `onboard-qs-tours.json` via a temporary `<a>` element.
 - Must be a JSON object with a `tours` array
 - Each tour must have a `tourName` (string) and `tourId` (string)
 - Each tour must have a `steps` array
+
+An import file can hold anything, so `sanitizeImportData()` then cleans its texts. In a step's `actions` it drops what isn't an object, removes HTML from variable names, and turns numbers and expression objects into text. An action of an unknown type is kept as it is, for a later version, and skipped by the tour. Formulas and values keep every character: they go to the engine, and are never shown as HTML.
 
 After validation, the tour editor shows an **import dialog** where the user selects a merge mode and optionally toggles **Import theme settings**.
 

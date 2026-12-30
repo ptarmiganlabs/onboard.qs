@@ -1,6 +1,7 @@
 /**
  * Tests for importing tours (src/tour/tour-io.js) with the real DOMPurify, in
- * headless Chrome: imported plain-text fields keep their text (#321).
+ * headless Chrome: imported plain-text fields keep their text (#321), and
+ * step actions are cleaned but kept (#363).
  *
  * The import runs through importFromFile() as in the tour editor, with the
  * file picker answered by puppeteer. It uses the puppeteer that md-to-pdf
@@ -35,7 +36,7 @@ before(async () => {
     const { outputFiles } = await esbuild.build({
         stdin: {
             contents: [
-                `export { importFromFile, mergeTours } from ${JSON.stringify(path.join(root, 'src', 'tour', 'tour-io.js'))};`,
+                `export { exportToursAndTheme, importFromFile, mergeTours } from ${JSON.stringify(path.join(root, 'src', 'tour', 'tour-io.js'))};`,
                 `export { stripHtml, htmlToPlainText } from ${JSON.stringify(path.join(root, 'src', 'util', 'markdown.js'))};`,
             ].join('\n'),
             resolveDir: root,
@@ -251,4 +252,96 @@ test('Add to Existing and Replace All keep imported names as they are', async (t
         ...names,
     ]);
     assert.deepEqual(await merge(STORED, IMPORTED, 'replaceAll'), names);
+});
+
+/**
+ * Import one tour with one step for each set of step properties.
+ *
+ * @param {object[]} steps - The steps in the import file.
+ * @returns {Promise<object[]>} The steps as imported.
+ */
+const importSteps = async (steps) =>
+    (await importTours([{ tourId: 't1', tourName: 'Actions', steps }]))[0].steps;
+
+test('step actions come through an import, with formulas and values as written (#363)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const actions = [
+        { type: 'setVariable', variable: 'vMeasure', value: "=If(a<b, 'x', '<b>y</b>')" },
+        { type: 'setVariable', variable: 'vHtml', value: '<b>Q&A</b> <i>x</i>' },
+        { type: 'setVariable', variable: 'vEmpty', value: '' },
+        // From a later version: kept for it, and skipped by this one's tour runner
+        { type: 'selectInField', field: 'Year', values: [2026] },
+    ];
+    const [step] = await importSteps([{ popoverTitle: 'One', actions, waitForRedraw: true }]);
+    assert.deepEqual(step, { popoverTitle: 'One', actions, waitForRedraw: true });
+});
+
+test('malformed step actions are cleaned on import (#363)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const set = (rest) => ({ type: 'setVariable', ...rest });
+    const imported = await importSteps([
+        { actions: 'setVariable', waitForRedraw: true },
+        { actions: { type: 'setVariable' } },
+        { actions: [null, 'x', 7, []], waitForRedraw: true },
+        { waitForRedraw: true },
+        {
+            waitForRedraw: 'true',
+            actions: [
+                set({ variable: 'v<img src=x onerror=alert(1)>Year', value: 2026 }),
+                set({ variable: { a: 1 }, value: { a: 1 } }),
+                set({ variable: 'vFlag', value: true }),
+                set({ variable: 'vNull', value: null }),
+                set({ variable: 'vApi', value: { qStringExpression: { qExpr: 'Max(Year)' } } }),
+                set({ variable: 'vNum', value: { qValueExpression: '=1+1' } }),
+                null,
+            ],
+        },
+    ]);
+    assert.deepEqual(imported.slice(0, 4), [{}, {}, {}, {}]);
+    assert.deepEqual(imported[4], {
+        actions: [
+            set({ variable: 'vYear', value: '2026' }),
+            set({}),
+            set({ variable: 'vFlag', value: 'true' }),
+            // Left out rather than made empty, which would clear the variable
+            set({ variable: 'vNull' }),
+            set({ variable: 'vApi', value: '=Max(Year)' }),
+            set({ variable: 'vNum', value: '=1+1' }),
+        ],
+    });
+});
+
+test('exported step actions are the same once imported again (#363)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const tour = {
+        tourId: 't1',
+        tourName: 'Round trip',
+        steps: [
+            {
+                popoverTitle: 'One',
+                actions: [
+                    { type: 'setVariable', variable: 'vYear', value: '=Year(Today())' },
+                    { type: 'later', anything: { at: ['all'] } },
+                ],
+                waitForRedraw: true,
+            },
+            { popoverTitle: 'Two' },
+        ],
+    };
+    const exported = await page.evaluate(async (tour) => {
+        const original = URL.createObjectURL;
+        let blob;
+        URL.createObjectURL = (b) => {
+            blob = b;
+            return 'about:blank#';
+        };
+        // The download itself isn't wanted here
+        const stop = (e) => e.preventDefault();
+        document.addEventListener('click', stop, true);
+        window.onboardIo.exportToursAndTheme({ tours: [tour] });
+        document.removeEventListener('click', stop, true);
+        URL.createObjectURL = original;
+        return JSON.parse(await blob.text());
+    }, tour);
+    assert.deepEqual(await importTours(exported.tours), [tour]);
 });

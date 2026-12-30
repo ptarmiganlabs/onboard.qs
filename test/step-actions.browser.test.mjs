@@ -1,0 +1,594 @@
+/**
+ * Tests for step actions (#363) in headless Chrome, with the real tour
+ * editor, tour runner and driver.js and a fake Qlik app: the editor's Step
+ * actions section, its step preview, and a tour whose popover waits for a
+ * chart to redraw.
+ *
+ * It uses the puppeteer that md-to-pdf brings in, and the tests are skipped
+ * when that or its Chrome isn't there.
+ *
+ * Run with `npm test`.
+ */
+import { test, before, after, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..');
+const src = (...parts) => JSON.stringify(path.join(root, 'src', ...parts));
+const DRIVER_CSS = path.join(root, 'node_modules', 'driver.js', 'dist', 'driver.css');
+
+let browser;
+let page;
+let unavailable;
+let bundle;
+
+before(async () => {
+    try {
+        const { default: puppeteer } = await import('puppeteer');
+        browser = await puppeteer.launch({ headless: true });
+    } catch (error) {
+        unavailable = `headless Chrome isn't available: ${error.message.split('\n')[0]}`;
+        return;
+    }
+    const { outputFiles } = await esbuild.build({
+        stdin: {
+            contents: [
+                `export { openTourEditor } from ${src('ui', 'tour-editor.js')};`,
+                `export { runTour } from ${src('tour', 'tour-runner.js')};`,
+                `export { extensionState } from ${src('util', 'extension-state.js')};`,
+            ].join('\n'),
+            resolveDir: root,
+        },
+        bundle: true,
+        format: 'iife',
+        globalName: 'onboard',
+        write: false,
+        logLevel: 'silent',
+        define: {
+            __BUILD_TYPE__: '"development"',
+            __PACKAGE_VERSION__: '"test"',
+            __BUILD_DATE__: '"test"',
+        },
+    });
+    bundle = outputFiles[0].text;
+});
+
+after(() => browser?.close());
+
+afterEach(async () => {
+    await page?.close();
+    page = null;
+});
+
+/**
+ * Open a page with the bundle and a fake Qlik app in `window.app`, whose
+ * chart `chart1` shows the measure in `vMeasure`. A changed variable makes
+ * the chart calculate for 150 ms, and then draw in two goes 100 ms apart.
+ *
+ * `window.log` holds what happened, oldest first.
+ *
+ * @returns {Promise<void>} Resolves once the page is ready.
+ */
+async function openPage() {
+    page = await browser.newPage();
+    await page.setContent(
+        '<!DOCTYPE html><html><body><div class="qv-object-chart1" style="width:200px;height:100px">Sales</div></body></html>'
+    );
+    await page.addScriptTag({ content: bundle });
+    await page.evaluate(() => {
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        window.log = [];
+        window.variables = { vMeasure: 'Sales', vYear: '2025' };
+        let calculated = Promise.resolve();
+        window.app = {
+            checkExpression: async () => ({ qErrorMsg: '' }),
+            evaluate: async (formula) => `result of ${formula}`,
+            getVariableByName: async (name) => {
+                if (!(name in window.variables)) throw new Error('Object not found');
+                return {
+                    setStringValue: async (value) => {
+                        window.variables[name] = value;
+                        window.log.push(`${name}=${value}`);
+                        calculated = wait(150);
+                        calculated.then(async () => {
+                            const chart = document.querySelector('.qv-object-chart1');
+                            chart.textContent = 'drawing';
+                            await wait(100);
+                            chart.textContent = window.variables.vMeasure;
+                            window.log.push('drawn');
+                        });
+                    },
+                };
+            },
+            getObject: async () => ({ getLayout: () => calculated }),
+            createSessionObject: async () => ({
+                id: 'list',
+                getLayout: async () => ({
+                    qVariableList: { qItems: [{ qName: 'vYear' }, { qName: 'vMeasure' }] },
+                }),
+            }),
+            destroySessionObject: async () => window.log.push('list removed'),
+        };
+        // Logs when a popover appears, and what the chart shows then
+        new MutationObserver(() => {
+            const popover = document.querySelector('.driver-popover');
+            const title = popover?.querySelector('.driver-popover-title')?.textContent;
+            if (!title || title === window.lastTitle) return;
+            window.lastTitle = title;
+            window.log.push(
+                `${title} over ${document.querySelector('.qv-object-chart1').textContent}`
+            );
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+}
+
+/**
+ * Open the tour editor on one tour.
+ *
+ * @param {object[]} steps - The tour's steps.
+ * @param {object} [options] - Options.
+ * @param {number|null} [options.pick] - Index of the step to select; null for none.
+ * @param {object} [options.params] - openTourEditor() parameters to add.
+ * @param {object} [options.layout] - Layout properties to add.
+ * @param {object[]} [options.stored] - The steps as stored, when they differ from the layout's.
+ * @returns {Promise<void>} Resolves once the editor is open.
+ */
+async function openEditor(steps, { pick = 0, params = {}, layout = {}, stored = steps } = {}) {
+    await openPage();
+    await page.evaluate(
+        async (steps, params, layout, stored) => {
+            const tours = [{ tourId: 't1', tourName: 'Demo', steps }];
+            window.saved = [];
+            const properties = () => ({
+                ...layout,
+                tours: [{ ...tours[0], steps: JSON.parse(JSON.stringify(stored)) }],
+            });
+            await window.onboard.openTourEditor({
+                layout: { ...layout, tours },
+                model: {
+                    getProperties: async () => properties(),
+                    getEffectiveProperties: async () => properties(),
+                    setProperties: async (props) => window.saved.push(props),
+                },
+                app: window.app,
+                sheetObjects: [{ id: 'chart1', title: 'Chart', type: 'barchart' }],
+                ...params,
+            });
+        },
+        steps,
+        params,
+        layout,
+        stored
+    );
+    if (pick !== null) await pickStep(pick);
+}
+
+/**
+ * Select a step in the editor's list.
+ *
+ * @param {number} index - The step's index.
+ * @returns {Promise<void>} Resolves once its details are shown.
+ */
+const pickStep = (index) =>
+    page.click(
+        `.onboard-qs-editor__step-item[data-step-index="${index}"] .onboard-qs-editor__step-name`
+    );
+
+/**
+ * Selector of a control in one of the action rows.
+ *
+ * @param {number} row - The action's index.
+ * @param {string} control - What follows `onboard-qs-editor__action-` in the control's class.
+ * @returns {string} CSS selector.
+ */
+const inRow = (row, control) =>
+    `.onboard-qs-editor__action[data-action-index="${row}"] .onboard-qs-editor__action-${control}`;
+
+const ADD = '.onboard-qs-editor__action-add';
+const WAIT = '.onboard-qs-editor__step-wait-redraw';
+const NOTE = '.onboard-qs-editor__preview-note';
+
+/**
+ * Click Save, and give the steps that were stored.
+ *
+ * @returns {Promise<object[]>} The tour's steps as saved.
+ */
+async function save() {
+    await page.click('.onboard-qs-editor__save');
+    await page.waitForFunction(() => window.saved.length > 0);
+    return page.evaluate(() => window.saved.at(-1).tours[0].steps);
+}
+
+/**
+ * Click Cancel, and tell whether the editor closed without asking about
+ * unsaved changes.
+ *
+ * @returns {Promise<boolean>} True if it just closed.
+ */
+async function closesWithoutAsking() {
+    await page.click('.onboard-qs-editor__cancel');
+    return page.evaluate(() => !document.getElementById('onboard-qs-editor-overlay'));
+}
+
+/**
+ * The class of the focused control, after `onboard-qs-editor__action-`, and
+ * the row it is in.
+ *
+ * @returns {Promise<string>} Such as `variable 1`, or `add` outside the rows.
+ */
+const focused = () =>
+    page.evaluate(() => {
+        const control = document.activeElement;
+        const name = [...control.classList]
+            .find((c) => c.startsWith('onboard-qs-editor__action-'))
+            ?.replace('onboard-qs-editor__action-', '');
+        const row = control.closest('.onboard-qs-editor__action')?.dataset.actionIndex;
+        return [name, row].filter((part) => part !== undefined).join(' ');
+    });
+
+/** A step with the chart as its target. */
+const chartStep = { selectorType: 'object', targetObjectId: 'chart1', popoverTitle: 'Chart' };
+
+/** A step without a target. */
+const dialogStep = { selectorType: 'none', popoverTitle: 'Dialog' };
+
+/**
+ * An action that sets a variable.
+ *
+ * @param {string} variable - Variable name.
+ * @param {string} value - Value or formula.
+ * @returns {object} The action.
+ */
+const set = (variable, value) => ({ type: 'setVariable', variable, value });
+
+test('actions are added, filled in, moved and deleted, and Save stores them', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([chartStep]);
+    assert.equal(await page.$(WAIT), null);
+    assert.equal(await page.$eval(NOTE, (note) => note.hidden), true);
+
+    await page.click(ADD);
+    assert.equal(await focused(), 'variable 0');
+    await page.keyboard.type('vMeasure');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Margin');
+    await page.click(ADD);
+    assert.equal(await focused(), 'variable 1');
+    await page.keyboard.type('vYear');
+    await page.type(inRow(1, 'value'), "=Year(Today()) & '<b>'");
+    await page.click(ADD);
+    assert.equal(await page.$eval(NOTE, (note) => note.hidden), false);
+
+    await page.click(inRow(1, 'up'));
+    assert.equal(await focused(), 'down 0');
+    await page.click(inRow(2, 'delete'));
+    assert.equal(await focused(), 'delete 1');
+
+    assert.deepEqual(await save(), [
+        {
+            ...chartStep,
+            // A formula is stored as text, so the engine leaves it alone until the step is shown
+            actions: [set('vYear', "=Year(Today()) & '<b>'"), set('vMeasure', 'Margin')],
+            // On for the first action of a step with a Sheet Object target
+            waitForRedraw: true,
+        },
+    ]);
+});
+
+test('Wait for the target object is offered for a Sheet Object only, and can be turned off', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([chartStep, dialogStep]);
+    await page.click(ADD);
+    assert.equal(await page.$eval(WAIT, (box) => box.checked), true);
+    await page.click(WAIT);
+    await pickStep(1);
+    await page.click(ADD);
+    assert.equal(await page.$(WAIT), null);
+    const empty = set('', '');
+    assert.deepEqual(await save(), [
+        { ...chartStep, actions: [empty] },
+        { ...dialogStep, actions: [empty] },
+    ]);
+});
+
+test('deleting the last action leaves the step as it was, with nothing unsaved', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([chartStep]);
+    await page.click(ADD);
+    await page.click(inRow(0, 'delete'));
+    assert.equal(await focused(), 'add');
+    assert.equal(await page.$eval(NOTE, (note) => note.hidden), true);
+    assert.equal(await closesWithoutAsking(), true);
+});
+
+test('looking at a step with actions changes nothing', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([
+        { ...chartStep, actions: [set('vYear', 2026), { type: 'later', a: 1 }, null] },
+        { ...chartStep, actions: 'not a list', waitForRedraw: 'yes' },
+    ]);
+    assert.equal(await page.$eval(inRow(0, 'value'), (input) => input.value), '2026');
+    await pickStep(1);
+    assert.equal(await page.$(inRow(0, 'delete')), null);
+    assert.equal(await closesWithoutAsking(), true);
+});
+
+test('an action of an unknown type is kept, and can be moved and deleted', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const later = { type: 'selectInField', field: 'Year', values: ['2026'] };
+    await openEditor([{ ...dialogStep, actions: [later, set('vYear', '1'), { type: 'other' }] }]);
+    assert.equal(await page.$(inRow(0, 'variable')), null);
+    assert.match(
+        await page.$eval(inRow(0, 'unsupported'), (note) => note.textContent),
+        /doesn't support this action/
+    );
+    await page.click(inRow(0, 'down'));
+    await page.click(inRow(2, 'delete'));
+    assert.deepEqual((await save())[0].actions, [set('vYear', '1'), later]);
+});
+
+test('nothing in an action is rendered as HTML', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const html = '"><img src=x onerror="window.hacked = true">';
+    await openEditor([
+        { ...dialogStep, actions: [set(html, html), { type: html, variable: html }, html] },
+    ]);
+    assert.equal(await page.$('.onboard-qs-editor__actions img'), null);
+    assert.equal(await page.$eval(inRow(0, 'variable'), (input) => input.value), html);
+    assert.equal(await page.$eval(inRow(0, 'value'), (input) => input.value), html);
+    assert.equal(await page.evaluate(() => window.hacked), undefined);
+});
+
+test("the variable field suggests the app's variables, and takes any other name", async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([dialogStep], { pick: null });
+    // Nothing is asked of the app until a step is shown
+    assert.equal(await page.$('datalist'), null);
+    await pickStep(0);
+    await page.click(ADD);
+    await page.waitForFunction(() => window.log.includes('list removed'));
+    assert.deepEqual(
+        await page.$eval(inRow(0, 'variable'), (input) =>
+            [...input.list.options].map((option) => option.value)
+        ),
+        ['vMeasure', 'vYear']
+    );
+    await page.type(inRow(0, 'variable'), 'vNotThereYet');
+    assert.equal((await save())[0].actions[0].variable, 'vNotThereYet');
+});
+
+test('a formula stored through the engine API is shown and saved as =text', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([{ ...dialogStep, actions: [set('vYear', '2026')] }], {
+        stored: [
+            {
+                ...dialogStep,
+                actions: [set('vYear', { qStringExpression: { qExpr: 'Year(Today())' } })],
+            },
+        ],
+    });
+    assert.equal(await page.$eval(inRow(0, 'value'), (input) => input.value), '=Year(Today())');
+    assert.deepEqual((await save())[0].actions, [set('vYear', '=Year(Today())')]);
+});
+
+test("a linked copy's actions are shown, but can't be changed", async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([{ ...chartStep, actions: [set('vYear', '1')], waitForRedraw: true }], {
+        layout: { qExtendsId: 'master1' },
+    });
+    const controls = await page.$$eval(
+        '.onboard-qs-editor__actions :is(input, select, button)',
+        (all) => all.map((control) => control.disabled)
+    );
+    assert.equal(controls.length, 8);
+    assert.equal(controls.every(Boolean), true);
+    assert.equal(
+        await page.$eval('.onboard-qs-editor__preview-step', (button) => button.disabled),
+        false
+    );
+});
+
+test('the editor opens at the step the property panel asks for', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const steps = [dialogStep, { ...dialogStep, actions: [set('vYear', '1')] }];
+    await openEditor(steps, {
+        pick: null,
+        params: { actionsOf: { tourIndex: 0, stepIndex: 1 } },
+    });
+    assert.equal(await page.$eval(inRow(0, 'variable'), (input) => input.value), 'vYear');
+    await page.close();
+    // A step that isn't there opens the editor as before
+    await openEditor(steps, { pick: null, params: { actionsOf: { tourIndex: 3, stepIndex: 1 } } });
+    assert.notEqual(await page.$('.onboard-qs-editor__tour-name-input'), null);
+});
+
+/**
+ * Whether the editor is on screen, rather than hidden for a preview.
+ *
+ * @returns {Promise<boolean>} True if it shows.
+ */
+const editorShows = () =>
+    page.$eval('#onboard-qs-editor-overlay', (overlay) => overlay.style.display !== 'none');
+
+const PREVIEW = '.onboard-qs-editor__preview-step';
+
+/**
+ * Dismiss a preview with Escape, once the browser has drawn it. Puppeteer is
+ * otherwise faster than the editor's own timer that starts listening.
+ *
+ * @returns {Promise<void>} Resolves once the key was pressed.
+ */
+async function pressEscape() {
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await page.keyboard.press('Escape');
+}
+
+test('Preview runs the actions, waits for the chart, and shows the step', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([{ ...chartStep, actions: [set('vMeasure', 'Margin')], waitForRedraw: true }]);
+    await page.click(PREVIEW);
+    assert.equal(await editorShows(), false);
+    await page.waitForSelector('.driver-popover');
+    assert.deepEqual(
+        (await page.evaluate(() => window.log)).filter((entry) => entry !== 'list removed'),
+        ['vMeasure=Margin', 'drawn', 'Chart over Margin']
+    );
+    await pressEscape();
+    assert.equal(await editorShows(), true);
+    assert.equal(await page.$('.driver-popover'), null);
+});
+
+test('a preview dismissed while its actions run is not shown, and sets nothing more', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([{ ...chartStep, actions: [set('vYear', '1'), set('vMeasure', 'Margin')] }]);
+    await page.evaluate(() => {
+        const get = window.app.getVariableByName;
+        window.app.getVariableByName = (name) =>
+            new Promise((resolve) => {
+                window.answer = () => resolve(get(name));
+            });
+    });
+    await page.click(PREVIEW);
+    await page.waitForFunction(() => window.answer);
+    assert.equal(await editorShows(), false);
+    await pressEscape();
+    assert.equal(await editorShows(), true);
+    await page.evaluate(async () => {
+        window.answer();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    assert.deepEqual(await page.evaluate(() => window.variables), {
+        vMeasure: 'Sales',
+        vYear: '2025',
+    });
+    assert.equal(await page.$('.driver-popover'), null);
+    assert.equal(await editorShows(), true);
+});
+
+test('Preview shows the step also when its actions fail, and stays immediate without any', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([{ ...dialogStep, actions: [set('vYear', '1')] }, chartStep]);
+    await page.evaluate(() => {
+        window.app.getVariableByName = () => {
+            throw new Error('engine gone');
+        };
+    });
+    await page.click(PREVIEW);
+    await page.waitForSelector('.driver-popover');
+    await pressEscape();
+    assert.equal(await editorShows(), true);
+
+    await pickStep(1);
+    const shownAtOnce = await page.evaluate((selector) => {
+        document.querySelector(selector).click();
+        return Boolean(document.querySelector('.driver-popover'));
+    }, PREVIEW);
+    assert.equal(shownAtOnce, true);
+});
+
+for (const waitForRedraw of [true, false]) {
+    test(`the preview opens the tab its chart is in, and stays (waitForRedraw ${waitForRedraw})`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        await openEditor([{ ...chartStep, actions: [set('vYear', '1')], waitForRedraw }]);
+        await page.evaluate(() => {
+            // The chart is on the page only once its tab was clicked
+            const chart = document.querySelector('.qv-object-chart1');
+            const tab = document.createElement('button');
+            tab.dataset.testid = 'container-tab-t1';
+            tab.addEventListener('click', () => document.body.append(chart));
+            chart.replaceWith(tab);
+            window.onboard.extensionState.tabContainerMap = {
+                chart1: { containerId: 'tabs', tabCId: 't1', tabLabel: 'Chart' },
+            };
+            // Long enough for the preview to listen for clicks before the tab is opened
+            const get = window.app.getVariableByName;
+            window.app.getVariableByName = async (name) => {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                return get(name);
+            };
+        });
+        await page.click(PREVIEW);
+        await page.waitForFunction(() => window.log.includes('drawn'));
+        await page.waitForSelector('.driver-popover', { timeout: 3000 });
+        assert.equal(await editorShows(), false);
+
+        // The user's own click still ends it. driver.js's CSS puts the popover above the overlay
+        await page.addStyleTag({ path: DRIVER_CSS });
+        await page.click('.driver-popover-title');
+        assert.equal(await editorShows(), true);
+        assert.equal(await page.$('.driver-popover'), null);
+    });
+}
+
+test('the time a preview stays on screen starts once its actions have run', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([{ ...dialogStep, actions: [set('vYear', '1'), set('vYear', '2')] }]);
+    await page.evaluate(() => {
+        // The preview's 5 seconds pass in 400 ms here, and the two actions take 500 ms together
+        const { setTimeout: original } = window;
+        const get = window.app.getVariableByName;
+        window.setTimeout = (work, ms) => original(work, ms === 5000 ? 400 : ms);
+        window.app.getVariableByName = async (name) => {
+            await new Promise((resolve) => original(resolve, 250));
+            return get(name);
+        };
+    });
+    await page.click(PREVIEW);
+    await page.waitForSelector('.driver-popover', { timeout: 3000 });
+    assert.equal(await editorShows(), false);
+    await page.waitForFunction(() => !document.querySelector('.driver-popover'), { timeout: 3000 });
+    assert.equal(await editorShows(), true);
+});
+
+/**
+ * Run a tour with a dialog and then the chart, whose step sets the measure,
+ * and click Next.
+ *
+ * @param {boolean} waitForRedraw - The chart step's setting.
+ * @returns {Promise<string[]>} What happened, oldest first, until the chart was drawn and its step
+ *   shown.
+ */
+async function runChartTour(waitForRedraw) {
+    await openPage();
+    await page.evaluate(
+        async (steps) => {
+            window.onboard.extensionState.app = window.app;
+            await window.onboard.runTour(
+                { tourId: 't1', tourName: 'Demo', steps },
+                { platformType: 'client-managed' }
+            );
+        },
+        [dialogStep, { ...chartStep, actions: [set('vMeasure', 'Margin')], waitForRedraw }]
+    );
+    await page.waitForSelector('.driver-popover-next-btn');
+    // Not page.click(): without driver.js's CSS the overlay can lie over the button
+    await page.$eval('.driver-popover-next-btn', (button) => button.click());
+    await page.waitForFunction(
+        () => window.log.includes('drawn') && window.log.some((e) => e.startsWith('Chart over')),
+        { timeout: 6000 }
+    );
+    return page.evaluate(() => window.log);
+}
+
+test('a chart shows its new values before the popover appears', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    assert.deepEqual(await runChartTour(true), [
+        'Dialog over Sales',
+        'vMeasure=Margin',
+        'drawn',
+        'Chart over Margin',
+    ]);
+});
+
+test('without the setting the popover does not wait for the chart', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    assert.deepEqual(await runChartTour(false), [
+        'Dialog over Sales',
+        'vMeasure=Margin',
+        'Chart over Sales',
+        'drawn',
+    ]);
+});
