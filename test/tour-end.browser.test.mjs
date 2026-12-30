@@ -36,7 +36,7 @@ before(async () => {
     }
     const { outputFiles } = await esbuild.build({
         stdin: {
-            contents: `export { runTour, closeTourForSheet } from ${src('tour', 'tour-runner.js')};`,
+            contents: `export { runTour, closeTourForSheet, highlightStep } from ${src('tour', 'tour-runner.js')};`,
             resolveDir: root,
         },
         bundle: true,
@@ -171,3 +171,35 @@ test("a tour driver.js can't show doesn't count as seen", async (t) => {
     assert.deepEqual(await page.evaluate(() => window.ended), []);
     assert.equal(await page.evaluate(() => document.body.className), '');
 });
+
+for (const tourBefore of [true, false]) {
+    const before = tourBefore ? 'after a tour ran there' : 'where no tour has run';
+    test(`leaving a sheet ${before} closes the step preview on it, once (#409)`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        await startTour([dialogStep]);
+        const closed = await page.evaluate(
+            async (step, tourBefore) => {
+                window.tour.destroy();
+                // A tour on another sheet leaves no trace of itself on this one
+                if (!tourBefore) window.location.hash = '/sheet/sheet3';
+                let closed = 0;
+                window.onboard.highlightStep(step, 'client-managed', undefined, undefined, () => {
+                    closed += 1;
+                });
+                const sheetId = tourBefore ? 'sheet1' : 'sheet3';
+                window.onboard.closeTourForSheet('sheet9');
+                const early = closed;
+                window.location.hash = '/sheet/sheet2';
+                window.onboard.closeTourForSheet(sheetId);
+                window.onboard.closeTourForSheet(sheetId);
+                return [early, closed];
+            },
+            dialogStep,
+            tourBefore
+        );
+        assert.deepEqual(closed, [0, 1]);
+        assert.equal(await page.$('.driver-popover'), null);
+        assert.equal(await page.evaluate(() => document.body.className), '');
+        assert.deepEqual(await page.evaluate(() => window.ended), ENDED_ONCE);
+    });
+}

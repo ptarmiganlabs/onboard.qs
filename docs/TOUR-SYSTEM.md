@@ -215,6 +215,7 @@ Every end of a tour goes through the `destroy()` of its driver.js instance, whic
 - driver.js's own `onDestroyed` isn't used: driver.js doesn't call it for a tour closed during the first step's animation, its first 0.4 seconds.
 - A tour that driver.js fails to show at all puts back what it changed, but doesn't count as seen, and `onComplete` isn't called.
 - A second `destroy()` does nothing. driver.js keeps one state for all its instances, so it would close whatever has been started since.
+- The tour editor's step preview uses `createDriver()` too: `highlightStep()` calls its `onClosed` when the highlight is closed. `closeTourForSheet()` closes a preview on the sheet too.
 
 ### Updating expressions at each step
 
@@ -483,7 +484,7 @@ flowchart TD
 
 1. **Open** — Deep-clones `layout.tours` to avoid mutating live properties.
 2. **Edit** — User adds/removes tours and steps, configures each step's target object, title, description, popover position.
-3. **Preview** — "Preview This Step" hides the editor and calls `highlightStep()`, which creates a temporary driver.js highlight on the actual Qlik object. Auto-dismisses after 5 seconds, or at the user's first click or Escape; the click from code that opens the object's tab doesn't count. A step with actions runs them first, and the 5 seconds start once it is shown. Dismissing the preview meanwhile stops the actions not yet run. When the preview closes, what the actions changed is put back, and a note under the button says so.
+3. **Preview** — "Preview This Step" hides the editor and calls `highlightStep()`, which creates a temporary driver.js highlight on the actual Qlik object. Auto-dismisses after 5 seconds, or at the user's first click or Escape; the click from code that opens the object's tab doesn't count. The editor comes back whenever the highlight is closed, also when driver.js closes it by itself. A highlight still waiting for its tab to open is then never shown. A step with actions runs them first, and the 5 seconds start once it is shown. Dismissing the preview meanwhile stops the actions not yet run. When the preview closes, what the actions changed is put back, and a note under the button says so.
 4. **Save** — Writes the modified tours back via `model.getProperties()` → mutate → `model.setProperties()`.
 5. **Cancel** — Closes the editor without saving. Cancel and Escape both ask for confirmation first if there are unsaved changes: tours that differ from when the editor opened, or an imported theme not yet saved. Confirming discards the changes.
 

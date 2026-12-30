@@ -432,15 +432,11 @@ const editorShows = () =>
 const PREVIEW = '.onboard-qs-editor__preview-step';
 
 /**
- * Dismiss a preview with Escape, once the browser has drawn it. Puppeteer is
- * otherwise faster than the editor's own timer that starts listening.
+ * Dismiss a preview with Escape.
  *
  * @returns {Promise<void>} Resolves once the key was pressed.
  */
-async function pressEscape() {
-    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    await page.keyboard.press('Escape');
-}
+const pressEscape = () => page.keyboard.press('Escape');
 
 test('Preview runs the actions, waits for the chart, and shows the step', async (t) => {
     if (unavailable) return t.skip(unavailable);
@@ -606,6 +602,138 @@ for (const [name, close] of Object.entries(CLOSINGS)) {
         assert.equal(await page.$('.driver-popover'), null);
     });
 }
+
+/**
+ * Click the dimmed area, below everything the tests put on the page.
+ *
+ * @returns {Promise<void>} Resolves once it was clicked.
+ */
+async function clickDimmedArea() {
+    // The dimmed area is there one frame after the popover
+    await page.waitForSelector('.driver-overlay');
+    await page.mouse.click(20, 580);
+}
+
+/** What the user can do to a preview. Each closes it. */
+const DISMISSALS = {
+    'a click on the dimmed area': clickDimmedArea,
+    "a click on the popover's edge": async () => {
+        const box = await (await page.$('.driver-popover')).boundingBox();
+        await page.mouse.click(box.x + 3, box.y + 3);
+    },
+    'a click on its text': () => page.click('.driver-popover-title'),
+    Escape: pressEscape,
+    // A click made by a script, which the editor itself doesn't count
+    'driver.js closing it by itself': async () => {
+        await page.waitForSelector('.driver-overlay');
+        await page.evaluate(() =>
+            document
+                .querySelector('.driver-overlay path')
+                .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        );
+    },
+};
+
+for (const [name, dismiss] of Object.entries(DISMISSALS)) {
+    for (const [when, animating] of [
+        ['at once', true],
+        ['after its first animation', false],
+    ]) {
+        test(`a preview closed by ${name} ${when} brings the editor back (#409)`, async (t) => {
+            if (unavailable) return t.skip(unavailable);
+            for (const step of [chartStep, dialogStep]) {
+                await openEditor([{ ...step, actions: [set('vYear', '1')] }]);
+                await page.addStyleTag({ path: DRIVER_CSS });
+                if (animating) {
+                    // driver.js reads the clock at each frame of an animation
+                    await page.evaluate(() => {
+                        const now = Date.now();
+                        Date.now = () => now;
+                    });
+                }
+                await page.click(PREVIEW);
+                await page.waitForSelector('.driver-popover');
+                assert.equal(await editorShows(), false);
+                if (!animating) await new Promise((resolve) => setTimeout(resolve, 600));
+                await dismiss();
+                assert.equal(await editorShows(), true);
+                assert.equal(await page.$('.driver-popover'), null);
+                assert.equal(await page.$('.driver-overlay'), null);
+                assert.deepEqual(await variables(), BEFORE);
+                await page.close();
+            }
+            page = null;
+        });
+    }
+}
+
+test('Escape right after the click on Preview closes the preview, not the editor (#409)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([chartStep]);
+    await page.evaluate((selector) => {
+        const button = document.querySelector(selector);
+        button.focus();
+        button.click();
+        // The browser takes the focus from the hidden button at its next frame
+        document.activeElement.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+    }, PREVIEW);
+    assert.equal(await editorShows(), true);
+    assert.equal(await page.$('.driver-popover'), null);
+});
+
+/**
+ * Open the editor on a step whose chart is in a tab that is not open, and
+ * click Preview. The chart is on the page 300 ms after its tab was clicked,
+ * and `window.tabOpened` is set then.
+ *
+ * @returns {Promise<void>} Resolves once Preview was clicked.
+ */
+async function previewInClosedTab() {
+    await openEditor([chartStep]);
+    await page.addStyleTag({ path: DRIVER_CSS });
+    await page.evaluate(() => {
+        const chart = document.querySelector('.qv-object-chart1');
+        const tab = document.createElement('button');
+        tab.dataset.testid = 'container-tab-t1';
+        tab.addEventListener('click', () =>
+            setTimeout(() => {
+                document.body.append(chart);
+                window.tabOpened = true;
+            }, 300)
+        );
+        chart.replaceWith(tab);
+        window.onboard.extensionState.tabContainerMap = {
+            chart1: { containerId: 'tabs', tabCId: 't1', tabLabel: 'Chart' },
+        };
+    });
+    await page.click(PREVIEW);
+}
+
+test('a preview that waited for its tab brings the editor back at once too (#409)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await previewInClosedTab();
+    assert.equal(await page.$('.driver-popover'), null);
+    await page.waitForSelector('.driver-popover');
+    assert.equal(await editorShows(), false);
+    await clickDimmedArea();
+    assert.equal(await editorShows(), true);
+    assert.equal(await page.$('.driver-popover'), null);
+});
+
+test('a preview dismissed while its tab opens is not shown over the editor (#409)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await previewInClosedTab();
+    await pressEscape();
+    assert.equal(await editorShows(), true);
+    await page.waitForFunction(() => window.tabOpened);
+    // The wait for the chart looks for it every 50 ms
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(await page.$('.driver-popover'), null);
+    assert.equal(await page.evaluate(() => document.body.className), '');
+    assert.equal(await editorShows(), true);
+});
 
 test('a preview puts back what it changed also for a tour that keeps its changes (#364)', async (t) => {
     if (unavailable) return t.skip(unavailable);
