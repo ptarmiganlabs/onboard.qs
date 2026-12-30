@@ -171,7 +171,7 @@ sequenceDiagram
         opt The step has actions, and they are not in effect already
             loop Each action, in order
                 TR->>QE: checkExpression(), evaluate() [if the value is a formula]
-                TR->>QE: getVariableByName(), getRawContent(), getLayout()
+                TR->>QE: getVariableByName(), getRawContent(), getLayout() [unless it is a formula]
                 TR->>TR: Note the old value in the undo log
                 TR->>QE: setStringValue()
             end
@@ -260,7 +260,7 @@ A step can change the app before it is shown. Its `actions` are a list, run in o
 
 `runTour()` keeps the positions of the steps whose changes are in effect in `inEffect`: their actions have run, and **Previous** has not undone them. Such a step doesn't run its actions again, and `buildSteps()` keeps it in the tour whatever its show condition says now, so **Previous** can't go past it and leave its changes behind.
 
-**Putting back.** Right before `setVariable()` sets a variable, it notes in the run's undo log how to put it back. `putBack(step)` undoes the changes of that step and later ones. For each variable only the oldest of those changes counts, so each is set once, and all of them are sent before `putBack()` returns. The engine handles calls in the order they are sent, so a put-back wins over a change it hasn't answered yet. A put-back that fails, or gets no answer within `PUT_BACK_TIMEOUT_MS` (5 seconds), is logged and stays in the log, so the end of the tour tries again.
+**Putting back.** Right before `setVariable()` sets a variable, it notes in the run's undo log how to put it back. `putBack(step)` undoes the changes of that step and later ones. For each variable only the oldest of those changes counts, so each is set once, and all of them are sent before `putBack()` returns. The engine handles calls in the order they are sent, so a put-back wins over a change it hasn't answered yet. A put-back that fails, or gets no answer within `PUT_BACK_TIMEOUT_MS` (5 seconds), is logged and stays in the log, so the end of the tour tries again. A tour that ends while **Previous** is still undoing something sends that again too.
 
 - **Previous** undoes the step being left before it reads the tour again, so show conditions and texts see the old values. If the earlier step has no actions of its own, it still waits for its object to redraw when the step being left has `waitForRedraw`. If something couldn't be put back, the earlier step's actions are run again. **Previous** past the first step, with the keyboard, ends the tour and undoes nothing by itself.
 - **The end of the tour** goes through `driverObj.destroy()`, which `runTour()` replaces with a function that puts back first, unless the tour's `whenTourEnds` is `'keep'`. `onDestroyed` isn't enough: driver.js doesn't call it for a tour closed during the first step's animation. `onDestroyStarted` sends the user's ways of ending a tour to `destroy()`.
@@ -268,7 +268,7 @@ A step can change the app before it is shown. Its `actions` are a list, run in o
 - **A preview** has a log of its own, and always puts back when it closes.
 - **The next tour or preview** waits in `runStepActions()` until everything being put back is done, so it doesn't take the last tour's values for the user's own.
 
-How a variable is put back depends on what it held. `getProperties()` always gives the stored definition, not what the user has set since, so `howToPutBack()` reads two other things: `getRawContent()`, which gives a formula as written, and the layout, which gives its text and number.
+How a variable is put back depends on what it held. `getProperties()` always gives the stored definition, not what the user has set since, so `howToPutBack()` reads two other things: `getRawContent()`, which gives a formula as written, and for anything else the layout, which gives its text and number. The layout of a formula would make the engine calculate it, within the action's 5 seconds.
 
 | The variable held | Put back with                   |
 | ----------------- | ------------------------------- |

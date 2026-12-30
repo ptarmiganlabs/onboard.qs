@@ -190,6 +190,30 @@ test('a computed variable gets its formula back, not the result', async () => {
     assert.equal(app.variables.vYear, '=Max(Year)');
 });
 
+test('a formula is put back without being calculated, which can take longer than an action may', async () => {
+    app.variables.vYear = '=Slow()';
+    const { getVariableByName } = app;
+    app.getVariableByName = async (name) => {
+        const variable = await getVariableByName(name);
+        if (app.variables[name].startsWith('=')) variable.getLayout = () => new Promise(() => {});
+        return variable;
+    };
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        const starting = start([step('One', [set('vYear', '1'), set('vMeasure', 'Margin')])]);
+        await settle();
+        mock.timers.tick(5000);
+        await starting;
+        assert.deepEqual(app.variables, { ...UNTOUCHED, vYear: '1', vMeasure: 'Margin' });
+        runner.closeByUser();
+        await settle();
+        assert.deepEqual(app.variables, { ...UNTOUCHED, vYear: '=Slow()' });
+        assert.deepEqual(runner.logger.warnings, []);
+    } finally {
+        mock.timers.reset();
+    }
+});
+
 test('what the user set earlier in the session is put back, not the definition', async () => {
     const variable = await app.getVariableByName('vYear');
     for (const [change, raw, num] of [
@@ -525,6 +549,32 @@ test('closing the tour while Previous puts something back ends with the first va
     held.release();
     await move;
     held.release();
+    await settle();
+    assert.deepEqual(app.variables, UNTOUCHED);
+    assert.deepEqual(titles(), ['One', 'Two', 'destroyed']);
+});
+
+test('closing the tour while Previous fails to put something back tries again', async () => {
+    const tour = await start([
+        step('One', [set('vMeasure', 'Margin')]),
+        step('Two', [set('vYear', '2'), set('vMeasure', 'Cost')]),
+    ]);
+    await runner.clickNext();
+    // The engine drops what Previous asks for, and says so only later
+    const failures = [];
+    app.answerSet = (name) => {
+        app.variables[name] = name === 'vYear' ? '2' : 'Cost';
+        return new Promise((_resolve, reject) => {
+            failures.push(() => reject(new Error('Request aborted')));
+        });
+    };
+    const move = runner.clickPrevious();
+    await settle();
+    app.answerSet = async () => {};
+    tour.destroy();
+    assert.equal(failures.length, 2);
+    for (const fail of failures) fail();
+    await move;
     await settle();
     assert.deepEqual(app.variables, UNTOUCHED);
     assert.deepEqual(titles(), ['One', 'Two', 'destroyed']);

@@ -199,7 +199,9 @@ async function resolveValue(value, app) {
  * getProperties() can't tell: it gives the definition also after the variable
  * has been set to something else. getRawContent() gives what is in use, with
  * a formula as a formula, but nothing for a variable that was set to a number.
- * The layout has that one, and the number behind a text.
+ * The layout has that one, and the number behind a text. It isn't asked for a
+ * formula: the engine would calculate it, which can take longer than the
+ * action may.
  *
  * @param {object} variable - The variable, from getVariableByName().
  *
@@ -210,14 +212,18 @@ async function howToPutBack(variable) {
     /**
      * Ask the engine what the variable has now.
      *
-     * @returns {Promise<[string, object]>} Its raw content and its layout.
+     * @returns {Promise<{raw: string, layout?: object}>} Its raw content, and its layout unless
+     *   that is a formula.
      */
-    const read = () => Promise.all([variable.getRawContent(), variable.getLayout()]);
+    const read = async () => {
+        const raw = await variable.getRawContent();
+        if (typeof raw !== 'string') throw new Error('the engine gave no raw content');
+        return isFormula(raw) ? { raw } : { raw, layout: await variable.getLayout() };
+    };
     try {
         // The engine drops a call it is working on when something is set or
         // selected meanwhile, so one more try
-        const [raw, layout] = await read().catch(read);
-        if (typeof raw !== 'string') throw new Error('the engine gave no raw content');
+        const { raw, layout } = await read().catch(read);
         if (isFormula(raw)) return () => variable.setStringValue(raw);
         const text = layout.qText ?? '';
         return Number.isFinite(layout.qNum)

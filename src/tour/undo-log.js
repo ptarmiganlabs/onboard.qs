@@ -58,17 +58,24 @@ export function putBacksDone() {
  *   and those after it, or all of them.
  */
 export function createUndoLog(label) {
-    /** @type {Array<Change & {step: number, taken: boolean}>} Changes in effect, oldest first. */
+    /**
+     * Changes in effect, oldest first. `takenFrom` is the `fromStep` of the
+     * putBack() that is undoing a change now, or null.
+     *
+     * @type {Array<Change & {step: number, takenFrom: number|null}>}
+     */
     let changes = [];
 
     /**
      * Put one thing back to what it was before the oldest of some changes.
      *
-     * @param {Array<Change & {taken: boolean}>} sameThing - Changes with the same key, oldest first.
+     * @param {Array<Change & {takenFrom: number|null}>} sameThing - Changes with the same key, oldest
+     *   first.
+     * @param {number} fromStep - The first step being undone.
      *
      * @returns {Promise<boolean>} False, after logging why, if it could not be put back.
      */
-    const undo = async (sameThing) => {
+    const undo = async (sameThing, fromStep) => {
         const [oldest] = sameThing;
         try {
             await withTimeout(oldest.putBack, PUT_BACK_TIMEOUT_MS);
@@ -77,7 +84,9 @@ export function createUndoLog(label) {
         } catch (err) {
             logger.warn(`${label}: could not put back ${oldest.name}:`, err);
             // Still in effect, so the end of the tour tries again
-            for (const change of sameThing) change.taken = false;
+            for (const change of sameThing) {
+                if (change.takenFrom === fromStep) change.takenFrom = null;
+            }
             return false;
         }
     };
@@ -90,7 +99,7 @@ export function createUndoLog(label) {
          * @param {Change} change - The change.
          */
         note: (step, change) => {
-            changes.push({ ...change, step, taken: false });
+            changes.push({ ...change, step, takenFrom: null });
         },
 
         /**
@@ -108,12 +117,17 @@ export function createUndoLog(label) {
         putBack: (fromStep = 0) => {
             const byKey = new Map();
             for (const change of changes) {
-                // Taken: being put back already, by a Previous or an earlier end
-                if (change.taken || change.step < fromStep) continue;
-                change.taken = true;
+                if (change.step < fromStep) continue;
+                // Being undone already, by an earlier end. What only a Previous
+                // is undoing is sent again: if that fails, the tour is gone by
+                // then, and nothing would try once more.
+                if (change.takenFrom !== null && change.takenFrom <= fromStep) continue;
+                change.takenFrom = fromStep;
                 byKey.set(change.key, [...(byKey.get(change.key) ?? []), change]);
             }
-            const work = Promise.all([...byKey.values()].map(undo));
+            const work = Promise.all(
+                [...byKey.values()].map((sameThing) => undo(sameThing, fromStep))
+            );
             underWay = Promise.all([underWay, work]);
             return work.then((results) => results.every(Boolean));
         },
