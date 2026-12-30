@@ -198,13 +198,23 @@ sequenceDiagram
         TR->>DJ: setConfig({...config, steps}), moveTo(same step) if its popover changes
     end
 
+    DJ->>TR: onDestroyStarted callback
+    TR->>DJ: destroy()
     opt The tour has changed something, and doesn't keep its changes
         TR->>QE: Put it back
     end
-    DJ->>TR: onDestroyed callback
     TR->>TS: markTourSeen(appId, seenScopeId&#40;tour, sheetId&#41;, tourId, tourVersion)
     TS->>LS: Set key with timestamp
 ```
+
+### The end of a tour
+
+Every end of a tour goes through the `destroy()` of its driver.js instance, which `createDriver()` replaces with one that also calls `runTour()`'s `onEnd()`, once. That puts back what the tour changed, marks the tour as seen and calls `onComplete`.
+
+- The user's ways of ending a tour (**Done**, the close button, Esc, a click on the dimmed area) reach `destroy()` through `onDestroyStarted`. Leaving the sheet does through `closeTourForSheet()`, and a step that driver.js fails to show through `abandonTour()`.
+- driver.js's own `onDestroyed` isn't used: driver.js doesn't call it for a tour closed during the first step's animation, its first 0.4 seconds.
+- A tour that driver.js fails to show at all puts back what it changed, but doesn't count as seen, and `onComplete` isn't called.
+- A second `destroy()` does nothing. driver.js keeps one state for all its instances, so it would close whatever has been started since.
 
 ### Updating expressions at each step
 
@@ -263,7 +273,7 @@ A step can change the app before it is shown. Its `actions` are a list, run in o
 **Putting back.** Right before `setVariable()` sets a variable, it notes in the run's undo log how to put it back. `putBack(step)` undoes the changes of that step and later ones. For each variable only the oldest of those changes counts, so each is set once, and all of them are sent before `putBack()` returns. The engine handles calls in the order they are sent, so a put-back wins over a change it hasn't answered yet. A put-back that fails, or gets no answer within `PUT_BACK_TIMEOUT_MS` (5 seconds), is logged and stays in the log, so the end of the tour tries again. A tour that ends while **Previous** is still undoing something sends that again too.
 
 - **Previous** undoes the step being left before it reads the tour again, so show conditions and texts see the old values. If the earlier step has no actions of its own, it still waits for its object to redraw when the step being left has `waitForRedraw`. If something couldn't be put back, the earlier step's actions are run again. **Previous** past the first step, with the keyboard, ends the tour and undoes nothing by itself.
-- **The end of the tour** goes through `driverObj.destroy()`, which `runTour()` replaces with a function that puts back first, unless the tour's `whenTourEnds` is `'keep'`. `onDestroyed` isn't enough: driver.js doesn't call it for a tour closed during the first step's animation. `onDestroyStarted` sends the user's ways of ending a tour to `destroy()`.
+- **The end of the tour** puts back everything, unless the tour's `whenTourEnds` is `'keep'`. See [The end of a tour](#the-end-of-a-tour).
 - **A start that is given up** puts back whatever `whenTourEnds` says, since nobody has seen the tour.
 - **A preview** has a log of its own, and always puts back when it closes.
 - **The next tour or preview** waits in `runStepActions()` until everything being put back is done, so it doesn't take the last tour's values for the user's own.
@@ -350,7 +360,7 @@ onboard-qs:{appId}:app:{tourId}:v{tourVersion}
 ```
 
 `seenScopeId(tour, sheetId)` in `seen-scope.js` gives `'app'` or the sheet ID, and the callers
-pass it as `sheetId`: `handleAutoStart()` when it checks, and `runTour()`'s `onDestroyed` when it
+pass it as `sheetId`: `handleAutoStart()` when it checks, and `runTour()` when it
 marks a tour as seen. A tour without `seenScope`, or with any other value, is tracked per sheet.
 Sheet IDs are GUIDs, so `app` can't clash with one.
 

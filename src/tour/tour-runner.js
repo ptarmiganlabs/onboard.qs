@@ -350,6 +350,49 @@ async function readCurrentTour(getLayout, tourConfig) {
 }
 
 /**
+ * Create a driver.js instance that tells its caller when it ends, once,
+ * whichever way it ends.
+ *
+ * driver.js's own onDestroyed can't be used for that: it is left out until the
+ * first step's animation is done, 0.4 s after its popover appears (#408).
+ * onDestroyStarted is called from the start, but only for the user's ways of
+ * ending it. So it is sent on to the instance's destroy(), which this replaces.
+ *
+ * @param {object} config - driver.js configuration, without onDestroyStarted.
+ * @param {() => void} onEnd - Called right after driver.js has cleaned up.
+ *
+ * @returns {object} The driver.js instance.
+ */
+function createDriver(config, onEnd) {
+    const driverObj = driver({
+        ...config,
+        /**
+         * End it when the user closes it, or moves past either end. With this
+         * callback, driver.js leaves that to it.
+         */
+        onDestroyStarted: () => {
+            driverObj.destroy();
+        },
+    });
+    const { destroy } = driverObj;
+    let ended = false;
+    /**
+     * End it. A second call does nothing: driver.js keeps one state for all
+     * its instances, so it would close what has been started since.
+     */
+    driverObj.destroy = () => {
+        if (ended) return;
+        ended = true;
+        try {
+            destroy();
+        } finally {
+            onEnd();
+        }
+    };
+    return driverObj;
+}
+
+/**
  * The driver.js instance of the last tour started by runTour().
  * driver.js keeps its configuration and state at module level, so starting
  * a second tour replaces the running one instead of running alongside it.
@@ -468,7 +511,8 @@ function isInTab(driverStep) {
  *   it the tour's dialogs get no theme, only style.css's fallbacks.
  * @param {() => Promise<object>} [options.getLayout] - Gets the current layout of that object.
  *   Needed, with objectId, for the tour's "Update expressions at each step" setting.
- * @param {(tourConfig: object) => void} [options.onComplete] - Callback when tour finishes.
+ * @param {(tourConfig: object) => void} [options.onComplete] - Called once when the tour ends,
+ *   whichever way. Not called for a tour that is not shown.
  *
  * @returns {Promise<object|null>} Promise resolving to the driver.js instance, or null if no tour is shown.
  */
@@ -919,34 +963,29 @@ export async function runTour(tourConfig, options = {}) {
          * @returns {Promise<void>} Resolves once the move is made, or given up.
          */
         onPrevClick: () => move(-1),
-        /**
-         * End the tour when the user closes it, or moves past either end.
-         * With this callback, driver.js leaves that to it. It is called
-         * also in the tour's first moments, when onDestroyed isn't.
-         */
-        onDestroyStarted: () => {
-            driverObj.destroy();
-        },
-        /**
-         * Callback invoked when the driver.js tour is destroyed. driver.js
-         * leaves it out until the first step's animation is done, 0.4 s.
-         */
-        onDestroyed: () => {
-            if (startFailed) return;
-            logger.info(`Tour "${tourConfig.tourName}" completed/closed`);
-            // Mark as seen in localStorage, for this sheet or the whole app
-            if (appId && sheetId && tourConfig.tourId) {
-                markTourSeen(
-                    appId,
-                    seenScopeId(tourConfig, sheetId),
-                    tourConfig.tourId,
-                    tourConfig.tourVersion || 1
-                );
-            }
-            if (onComplete) {
-                onComplete(tourConfig);
-            }
-        },
+    };
+
+    /**
+     * Finish the tour, whichever way it ended: put back what it changed, and
+     * remember that the user has seen it. One that driver.js failed to show
+     * always puts back, and doesn't count as seen.
+     */
+    const onEnd = () => {
+        if (startFailed || !keepsChanges(tourConfig)) undoLog.putBack();
+        if (startFailed) return;
+        logger.info(`Tour "${tourConfig.tourName}" completed/closed`);
+        // Mark as seen in localStorage, for this sheet or the whole app
+        if (appId && sheetId && tourConfig.tourId) {
+            markTourSeen(
+                appId,
+                seenScopeId(tourConfig, sheetId),
+                tourConfig.tourId,
+                tourConfig.tourVersion || 1
+            );
+        }
+        if (onComplete) {
+            onComplete(tourConfig);
+        }
     };
 
     // The awaits above can take a while on a large sheet. Check again with
@@ -960,17 +999,7 @@ export async function runTour(tourConfig, options = {}) {
 
     logger.info(`Starting tour "${tourConfig.tourName}" with ${steps.length} steps`);
 
-    const driverObj = driver(driverConfig);
-    const { destroy } = driverObj;
-    /**
-     * End the tour. However it ends, it ends here: the user's ways through
-     * onDestroyStarted, the others through destroyTour() and abandonTour().
-     * A second call finds nothing left to put back.
-     */
-    driverObj.destroy = () => {
-        if (startFailed || !keepsChanges(tourConfig)) undoLog.putBack();
-        destroy();
-    };
+    const driverObj = createDriver(driverConfig, onEnd);
     activeTour = driverObj;
     activeTourSheetId = sheetId || null;
     activeTourRefresh =

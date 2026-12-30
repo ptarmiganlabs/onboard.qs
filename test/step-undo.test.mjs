@@ -128,6 +128,7 @@ for (const [name, end] of Object.entries(ENDINGS)) {
         assert.deepEqual(app.variables, UNTOUCHED);
         assert.deepEqual(app.sets.toSorted(), ['vMeasure=Sales', 'vOther=', 'vYear=2025']);
         assert.equal(titles().filter((title) => title === 'destroyed').length, 1);
+        assert.equal(runner.seen.length, 1);
         assert.deepEqual(runner.logger.warnings, []);
     });
 
