@@ -41,6 +41,7 @@ classDiagram
         +boolean allowKeyboard
         +boolean showProgress
         +boolean reevaluateEachStep
+        +string whenTourEnds
         +string overlayColor
         +number overlayOpacity
         +number stagePadding
@@ -159,15 +160,20 @@ sequenceDiagram
     loop User navigates steps
         User->>DJ: Next / Previous / Close
         DJ->>TR: onNextClick / onPrevClick callback
+        opt Previous, and the step being left has actions
+            TR->>QE: Put back what they changed
+        end
         opt reevaluateEachStep is on
             TR->>QE: getLayout() of the tour's object
             QE-->>TR: Tours evaluated with the current selections
             TR->>TR: buildDriverSteps(current tour), find the step to move to
         end
-        opt The step has actions
+        opt The step has actions, and they are not in effect already
             loop Each action, in order
                 TR->>QE: checkExpression(), evaluate() [if the value is a formula]
-                TR->>QE: getVariableByName(), setStringValue()
+                TR->>QE: getVariableByName(), getRawContent(), getLayout() [unless it is a formula]
+                TR->>TR: Note the old value in the undo log
+                TR->>QE: setStringValue()
             end
             opt reevaluateEachStep is on
                 TR->>QE: getLayout() again, for the step's new text
@@ -192,6 +198,9 @@ sequenceDiagram
         TR->>DJ: setConfig({...config, steps}), moveTo(same step) if its popover changes
     end
 
+    opt The tour has changed something, and doesn't keep its changes
+        TR->>QE: Put it back
+    end
     DJ->>TR: onDestroyed callback
     TR->>TS: markTourSeen(appId, seenScopeId&#40;tour, sheetId&#41;, tourId, tourVersion)
     TS->>LS: Set key with timestamp
@@ -239,21 +248,41 @@ A step can change the app before it is shown. Its `actions` are a list, run in o
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `tour/step-actions.js`    | `runStepActions()` runs a step's actions, with one function per action type in `runners`. Also the panel's summary |
 | `tour/wait-for-redraw.js` | `waitForRedraw()` waits for the target object's new layout, and then until its DOM has been still for 250 ms       |
+| `tour/undo-log.js`        | `createUndoLog()` remembers what the actions of one tour or preview changed, and puts it back                      |
+| `tour/when-tour-ends.js`  | The tour setting **When the tour ends**: its values, and its texts in both editors                                 |
 | `tour/step-preview.js`    | `prepareStepPreview()` does the same for one step, for the tour editor's preview                                   |
 | `tour/variable-list.js`   | `listVariables()` gives the names the tour editor suggests, through a session object that is removed again         |
 | `tour/with-timeout.js`    | `withTimeout()` gives up on an engine call that doesn't answer                                                     |
 
 **Formulas.** A value starting with `=` is stored as plain text, not as a `qStringExpression`. The engine would evaluate that in the layout, before the step's turn, and the result would no longer say it came from a formula. `runStepActions()` evaluates it when the step is about to be shown, as Qlik's own button does. It calls `checkExpression()` first, because `evaluate()` returns the error message of a formula it can't parse as if it were the result, and that text would end up in the variable. The check gives no error message for a field the app doesn't have, but lists it in `qBadFieldNames`, and the action is then skipped too. Names of variables and master measures aren't listed there. The engine doesn't list a misspelt field in a set modifier, or in a formula with a `$(…)`, so such a formula is evaluated. A stored action value that is an expression object anyway, written through the engine API, is shown as `=text` in the editor, and saved that way.
 
-**When they run.** `move()` and the start of the tour both use `prepareStep()`. It runs the actions once the step to show is known, so a step hidden by its show condition runs none. With `reevaluateEachStep` on, it then reads the tour again, and the step shows the text its own actions gave it. After a wait for a redraw it reads the tour once more, for a selection made in the meantime. A step that hides itself that way is still shown, since its actions have already been run. The first step's actions run before `drive()`. A step that is only shown again, by `refreshRunningTour()` or because **Previous** has nowhere to go, runs none.
+**When they run.** `move()` and the start of the tour both use `prepareStep()`. It runs the actions once the step to show is known, so a step hidden by its show condition runs none. With `reevaluateEachStep` on, it then reads the tour again, and the step shows the text its own actions gave it. After a wait for a redraw it reads the tour once more, for a selection made in the meantime. A step that hides itself that way is still shown, since its actions have already been run. The first step's actions run before `drive()`. A step that `refreshRunningTour()` shows again runs none.
+
+`runTour()` keeps the positions of the steps whose changes are in effect in `inEffect`: their actions have run, and **Previous** has not undone them. Such a step doesn't run its actions again, and `buildSteps()` keeps it in the tour whatever its show condition says now, so **Previous** can't go past it and leave its changes behind.
+
+**Putting back.** Right before `setVariable()` sets a variable, it notes in the run's undo log how to put it back. `putBack(step)` undoes the changes of that step and later ones. For each variable only the oldest of those changes counts, so each is set once, and all of them are sent before `putBack()` returns. The engine handles calls in the order they are sent, so a put-back wins over a change it hasn't answered yet. A put-back that fails, or gets no answer within `PUT_BACK_TIMEOUT_MS` (5 seconds), is logged and stays in the log, so the end of the tour tries again. A tour that ends while **Previous** is still undoing something sends that again too.
+
+- **Previous** undoes the step being left before it reads the tour again, so show conditions and texts see the old values. If the earlier step has no actions of its own, it still waits for its object to redraw when the step being left has `waitForRedraw`. If something couldn't be put back, the earlier step's actions are run again. **Previous** past the first step, with the keyboard, ends the tour and undoes nothing by itself.
+- **The end of the tour** goes through `driverObj.destroy()`, which `runTour()` replaces with a function that puts back first, unless the tour's `whenTourEnds` is `'keep'`. `onDestroyed` isn't enough: driver.js doesn't call it for a tour closed during the first step's animation. `onDestroyStarted` sends the user's ways of ending a tour to `destroy()`.
+- **A start that is given up** puts back whatever `whenTourEnds` says, since nobody has seen the tour.
+- **A preview** has a log of its own, and always puts back when it closes.
+- **The next tour or preview** waits in `runStepActions()` until everything being put back is done, so it doesn't take the last tour's values for the user's own.
+
+How a variable is put back depends on what it held. `getProperties()` always gives the stored definition, not what the user has set since, so `howToPutBack()` reads two other things: `getRawContent()`, which gives a formula as written, and for anything else the layout, which gives its text and number. The layout of a formula would make the engine calculate it, within the action's 5 seconds. The text and the number are copied at once: the Sense client keeps one layout object for a variable, and updates it the next time anyone asks for the layout.
+
+| The variable held | Put back with                   |
+| ----------------- | ------------------------------- |
+| A formula         | `setStringValue(raw content)`   |
+| A number          | `setDualValue(text, number)`    |
+| Any other text    | `setStringValue(layout's text)` |
 
 **When something goes wrong.** An action that fails is logged and skipped, and so is one with an unknown type or a missing field. An action with no answer after `ACTION_TIMEOUT_MS` (5 seconds) is given up, with the rest of that step's actions, and the step is shown, with what the actions before it changed. Closing the tour, or leaving the sheet, stops the actions not yet run: whether the step is still wanted is checked before each engine call that changes something.
 
-**Starting.** While the first step's actions run, nothing is on screen, so `anotherTourRunning()` can't see the tour through driver.js. `startClaim` stands for it meanwhile, so no other tour starts on top. Only the start that made the claim releases it, whether it succeeds, fails or times out. `closeTourForSheet()` cancels it when its sheet is left, `endAutoStartVisit()` when the sheet goes into edit mode, and a claim whose sheet is no longer open blocks nothing.
+**Starting.** While the first step's actions run, nothing is on screen, so `anotherTourRunning()` can't see the tour through driver.js. `startClaim` stands for it meanwhile, so no other tour starts on top. Only the start that made the claim releases it, whether it succeeds, fails or times out. `closeTourForSheet()` cancels it when its sheet is left, `endAutoStartVisit()` when the sheet goes into edit mode, and a claim whose sheet is no longer open blocks nothing. Each of them calls `giveUpStart()`, which also puts back what the start has changed.
 
 **The app.** The actions use `extensionState.app`, taken once when the tour starts. If it is missing, or isn't the app the tour belongs to, the tour runs without its actions and logs one warning.
 
-To add an action type, add its function to `runners` and its label to `ACTION_TYPE_OPTIONS` in `tour/step-actions.js`, its text to `describeAction()`, its fields to `buildActionRow()` in `ui/tour-editor.js`, and its cleaning to `cleanImportedActions()` in `tour/tour-io.js`.
+To add an action type, add its function to `runners` and its label to `ACTION_TYPE_OPTIONS` in `tour/step-actions.js`, its text to `describeAction()`, its fields to `buildActionRow()` in `ui/tour-editor.js`, and its cleaning to `cleanImportedActions()` in `tour/tour-io.js`. Right before it changes something, it must call `context.note()` with a `key` that says what it changes, a `name` for the log, and a `putBack()` function. The undo log knows nothing about variables, so an action that changes something else needs only its own key and function.
 
 ## Auto-start tours
 
@@ -444,7 +473,7 @@ flowchart TD
 
 1. **Open** — Deep-clones `layout.tours` to avoid mutating live properties.
 2. **Edit** — User adds/removes tours and steps, configures each step's target object, title, description, popover position.
-3. **Preview** — "Preview This Step" hides the editor and calls `highlightStep()`, which creates a temporary driver.js highlight on the actual Qlik object. Auto-dismisses after 5 seconds, or at the user's first click or Escape; the click from code that opens the object's tab doesn't count. A step with actions runs them first, and the 5 seconds start once it is shown. Dismissing the preview meanwhile stops the actions not yet run. The preview doesn't change the variables back, and a note under the button says so.
+3. **Preview** — "Preview This Step" hides the editor and calls `highlightStep()`, which creates a temporary driver.js highlight on the actual Qlik object. Auto-dismisses after 5 seconds, or at the user's first click or Escape; the click from code that opens the object's tab doesn't count. A step with actions runs them first, and the 5 seconds start once it is shown. Dismissing the preview meanwhile stops the actions not yet run. When the preview closes, what the actions changed is put back, and a note under the button says so.
 4. **Save** — Writes the modified tours back via `model.getProperties()` → mutate → `model.setProperties()`.
 5. **Cancel** — Closes the editor without saving. Cancel and Escape both ask for confirmation first if there are unsaved changes: tours that differ from when the editor opened, or an imported theme not yet saved. Confirming discards the changes.
 
@@ -486,7 +515,7 @@ The file is downloaded as `onboard-qs-tours.json` via a temporary `<a>` element.
 - Each tour must have a `tourName` (string) and `tourId` (string)
 - Each tour must have a `steps` array
 
-An import file can hold anything, so `sanitizeImportData()` then cleans its texts. In a step's `actions` it drops what isn't an object, removes HTML from variable names, and turns numbers and expression objects into text. An action of an unknown type is kept as it is, for a later version, and skipped by the tour. Formulas and values keep every character: they go to the engine, and are never shown as HTML.
+An import file can hold anything, so `sanitizeImportData()` then cleans its texts. In a step's `actions` it drops what isn't an object, removes HTML from variable names, and turns numbers and expression objects into text. An action of an unknown type is kept as it is, for a later version, and skipped by the tour. Formulas and values keep every character: they go to the engine, and are never shown as HTML. The tour's `whenTourEnds` is kept as it is too, and any value other than `'keep'` puts the changes back.
 
 After validation, the tour editor shows an **import dialog** where the user selects a merge mode and optionally toggles **Import theme settings**.
 
@@ -595,19 +624,20 @@ The extension configures driver.js with the following settings. Some are configu
 
 ### Configurable per tour
 
-| Setting                | Default                      | Configured in                | Notes                                                                                                                                    |
-| ---------------------- | ---------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `showProgress`         | `true`                       | Property panel + Tour editor | "1 of 5" progress text                                                                                                                   |
-| `allowKeyboardControl` | `true`                       | Property panel + Tour editor | Arrow-key / Escape navigation                                                                                                            |
-| `reevaluateEachStep`   | `false`                      | Property panel + Tour editor | Not a driver.js setting: read the tour again during the run, see [Updating expressions at each step](#updating-expressions-at-each-step) |
-| `overlayColor`         | `rgba(0,0,0,0.6)`            | Property panel + Tour editor | Semi-transparent backdrop                                                                                                                |
-| `overlayOpacity`       | `60` (%)                     | Property panel + Tour editor | Opacity percentage (0–100)                                                                                                               |
-| `stagePadding`         | `8`                          | Property panel + Tour editor | Padding around highlighted element (px)                                                                                                  |
-| `stageRadius`          | `5`                          | Property panel + Tour editor | Border radius of the highlight cutout (px)                                                                                               |
-| `nextBtnText`          | `'Next'`                     | Property panel + Tour editor | Label for the Next button (expression-enabled)                                                                                           |
-| `prevBtnText`          | `'Previous'`                 | Property panel + Tour editor | Label for the Previous button (expression-enabled). Not shown when the tour has only one step to show                                    |
-| `doneBtnText`          | `'Done'`                     | Property panel + Tour editor | Label for the final step's button (expression-enabled)                                                                                   |
-| `progressText`         | `'{{current}} of {{total}}'` | Property panel + Tour editor | Progress counter template; driver.js fills in the first `{{current}}` and the first `{{total}}` (expression-enabled)                     |
+| Setting                | Default                      | Configured in                | Notes                                                                                                                                        |
+| ---------------------- | ---------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `showProgress`         | `true`                       | Property panel + Tour editor | "1 of 5" progress text                                                                                                                       |
+| `allowKeyboardControl` | `true`                       | Property panel + Tour editor | Arrow-key / Escape navigation                                                                                                                |
+| `reevaluateEachStep`   | `false`                      | Property panel + Tour editor | Not a driver.js setting: read the tour again during the run, see [Updating expressions at each step](#updating-expressions-at-each-step)     |
+| `whenTourEnds`         | `'restore'`                  | Property panel + Tour editor | Not a driver.js setting: `'keep'` leaves the changes made by [step actions](#step-actions) when the tour ends. Shown when a step has actions |
+| `overlayColor`         | `rgba(0,0,0,0.6)`            | Property panel + Tour editor | Semi-transparent backdrop                                                                                                                    |
+| `overlayOpacity`       | `60` (%)                     | Property panel + Tour editor | Opacity percentage (0–100)                                                                                                                   |
+| `stagePadding`         | `8`                          | Property panel + Tour editor | Padding around highlighted element (px)                                                                                                      |
+| `stageRadius`          | `5`                          | Property panel + Tour editor | Border radius of the highlight cutout (px)                                                                                                   |
+| `nextBtnText`          | `'Next'`                     | Property panel + Tour editor | Label for the Next button (expression-enabled)                                                                                               |
+| `prevBtnText`          | `'Previous'`                 | Property panel + Tour editor | Label for the Previous button (expression-enabled). Not shown when the tour has only one step to show                                        |
+| `doneBtnText`          | `'Done'`                     | Property panel + Tour editor | Label for the final step's button (expression-enabled)                                                                                       |
+| `progressText`         | `'{{current}} of {{total}}'` | Property panel + Tour editor | Progress counter template; driver.js fills in the first `{{current}}` and the first `{{total}}` (expression-enabled)                         |
 
 ### Fixed (not user-configurable)
 

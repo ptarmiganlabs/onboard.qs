@@ -50,7 +50,7 @@ _Maintained by [Göran Sander](https://github.com/mountaindude) and supported by
 - **Sheet object targeting** — select any object on the current sheet from a dropdown. The extension resolves the correct DOM element at runtime.
 - **Custom CSS selector targeting** — target any DOM element (toolbar buttons, header items, other extensions) with a raw CSS selector.
 - **Markdown descriptions** — step descriptions support Markdown: **bold**, _italic_, [links](url), ![images](url), lists, blockquotes, inline code, and more.
-- **Step actions** — a step can set Qlik variables before it is shown, for example to switch the measure in a chart, and wait for the chart to redraw. See [Step Actions](#step-actions).
+- **Step actions** — a step can set Qlik variables before it is shown, for example to switch the measure in a chart, and wait for the chart to redraw. The variables get their old values back when the tour ends. See [Step Actions](#step-actions).
 - **Auto-start with show-once** — tours can launch automatically when the sheet loads and remember whether the user has already seen them.
 - **Theme presets & color pickers** — choose from four built-in presets (Default, The Lean Green Machine, Corporate Blue, Corporate Gold) or override every color individually. Font sizes, border radii, font weight, and font family are all configurable.
 - **Configurable appearance** — button label, style (primary/secondary/minimal/outlined/pill), horizontal & vertical alignment, progress indicator, keyboard navigation, overlay colour, stage padding/radius, popover button text.
@@ -223,6 +223,7 @@ The popover settings belong to each Onboard.qs object: a tour's dialogs use the 
 | Show progress                   | Boolean | `true`     | Display an "X of Y" progress counter in popovers; its wording is set by Progress text                                                                                                                                                                                          |
 | Allow keyboard                  | Boolean | `true`     | Enable arrow-key / Escape navigation                                                                                                                                                                                                                                           |
 | Update expressions at each step | Boolean | `false`    | Evaluate step titles, descriptions, show conditions and the button and progress texts again during the tour, so they follow selections made during it: in the step on screen, and at each move to another step. When off, expressions are evaluated once, when the tour starts |
+| When the tour ends              | Choice  | Put back   | _Put back everything the tour changed_ or _Keep the changes_, see [When the tour ends](#when-the-tour-ends). Shown when a step has actions                                                                                                                                     |
 
 #### When a tour starts by itself
 
@@ -326,13 +327,22 @@ For example, with a bar chart whose measure is `=$(vMeasure)`:
 How they run:
 
 - **In order, one at a time**, before the step's popover appears. A step hidden by its show condition runs none.
-- **Each time the user moves to the step.** **Previous** runs the actions of the step it goes back to. It doesn't undo those of the step being left, so give each step the actions it needs to look right on its own.
-- **Nothing is put back when the tour ends.** The variables keep the values the tour gave them.
+- **Each time the user moves forward to the step.** **Previous** undoes what the step being left changed instead, so the earlier step is shown with the variables as they were on it. It doesn't run the earlier step's actions again.
+- **A step stays in the tour once its actions have run**, also if they make its own show condition 0. **Previous** can then go back to it, and undo it. With [Update expressions at each step](#update-expressions-at-each-step) on, an earlier step without actions leaves the tour while its show condition is 0, also when the step being shown caused that. If it was the only earlier step, **Previous** is disabled.
 - **A failed action is skipped.** If the variable doesn't exist, or the formula isn't valid or uses a field the app doesn't have, the browser's console says so and the tour carries on. A misspelt field inside a set modifier, or in a formula with a `$(…)`, isn't noticed, and the variable gets whatever Qlik makes of the formula. If the engine hasn't answered after 5 seconds, the rest of the step's actions are skipped as well.
 - **A formula's result is set as text**, formatted as the app formats numbers: in an app with a decimal comma, `=1/2` can become `0,5`. Qlik's own button does the same. Where that matters, use `Num()` to choose the format.
-- **Preview This Step runs the actions too**, and closing the preview doesn't change the variables back.
+- **Preview This Step runs the actions too**, and closing the preview puts the variables back, whatever the tour does when it ends.
 
 A step's own title and description are evaluated before its actions run. For them to use the new values, turn on the tour's [Update expressions at each step](#update-expressions-at-each-step).
+
+#### When the tour ends
+
+A tour puts back the variables that its step actions changed, however it ends: with **Done**, the close button or Esc, when the user leaves the sheet, or when the tour can't start after all.
+
+- **Each variable gets the value or formula it had before the tour**, also if the user has changed it during the tour. Variables that the tour didn't set are left alone.
+- **To leave the variables as the tour made them**, set the tour's **When the tour ends** to _Keep the changes_. That suits a tour that ends with "now try it yourself". **Previous** still undoes the step being left.
+- **A browser tab that is closed or refreshed during a tour puts nothing back.** The variables keep the tour's values until the user's session in the app ends.
+- **If a variable can't be put back**, for example because the engine doesn't answer within 5 seconds, the browser's console says which one.
 
 ### Step Dialog Size
 
@@ -717,7 +727,7 @@ During import, an optional **Import theme settings** toggle lets you also overwr
 
 Tour names, step titles and button texts keep their characters on import, `<`, `>` and `&` included. HTML tags in them are removed, so a `<` directly followed by a letter starts a tag: `Actual<Budget` is imported as `Actual`. Write `Actual < Budget` instead.
 
-[Step actions](#step-actions) are exported and imported with their steps. The variables themselves aren't: create them in the app you import into, or the tour skips the actions that set them. An action of a type this version doesn't know is kept and skipped.
+[Step actions](#step-actions) are exported and imported with their steps, and **When the tour ends** with its tour. The variables themselves aren't: create them in the app you import into, or the tour skips the actions that set them. An action of a type this version doesn't know is kept and skipped.
 
 Up to version 1.10.2, a name or text that contained a `<` was imported with `&lt;`, `&gt;` and `&amp;` in place of those characters, and the tour menus show them that way. To repair such a tour, import the same file again with **Replace Matching**: it recognises the old name and replaces the tour. Or retype the text.
 

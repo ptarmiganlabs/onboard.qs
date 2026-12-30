@@ -6,6 +6,12 @@ import { extractExpression, wrapIfExpression } from '../util/expressions';
 import { isInvalidSelectorText } from '../util/css-selector';
 import { openTourEditorFor } from '../ui/tour-editor';
 import { SEEN_SCOPE_HELP, SEEN_SCOPE_OPTIONS, seenScopeApplies } from '../tour/seen-scope';
+import {
+    PUT_BACK,
+    WHEN_TOUR_ENDS_HELP,
+    WHEN_TOUR_ENDS_OPTIONS,
+    whenTourEndsApplies,
+} from '../tour/when-tour-ends';
 import { defaultTexts } from '../util/default-texts';
 import { summarizeActions } from '../tour/step-actions';
 
@@ -337,6 +343,22 @@ export function toursSection() {
                                             { value: true, label: 'On' },
                                             { value: false, label: 'Off' },
                                         ],
+                                    },
+                                    whenTourEnds: {
+                                        ref: 'whenTourEnds',
+                                        type: 'string',
+                                        label: 'When the tour ends',
+                                        description: WHEN_TOUR_ENDS_HELP,
+                                        component: 'dropdown',
+                                        defaultValue: PUT_BACK,
+                                        options: WHEN_TOUR_ENDS_OPTIONS,
+                                        /**
+                                         * Determine visibility of this property panel item.
+                                         *
+                                         * @param {object} data - Current property data row.
+                                         * @returns {boolean} True if item should be shown.
+                                         */
+                                        show: (data) => whenTourEndsApplies(data),
                                     },
                                 },
                             },

@@ -18,6 +18,14 @@ import {
     targetsObject,
 } from '../tour/step-actions';
 import { prepareStepPreview } from '../tour/step-preview';
+import { createUndoLog } from '../tour/undo-log';
+import {
+    PUT_BACK,
+    WHEN_TOUR_ENDS_HELP,
+    WHEN_TOUR_ENDS_OPTIONS,
+    keepsChanges,
+    whenTourEndsApplies,
+} from '../tour/when-tour-ends';
 import { listVariables } from '../tour/variable-list';
 import {
     SEEN_SCOPE_APP,
@@ -251,6 +259,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                     showProgress: true,
                     allowKeyboard: true,
                     reevaluateEachStep: false,
+                    whenTourEnds: PUT_BACK,
                     overlayColor: 'rgba(0, 0, 0, 0.6)',
                     overlayOpacity: 60,
                     stagePadding: 8,
@@ -407,6 +416,8 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
 
                 let autoTimer = null;
                 let dismissed = false;
+                const label = `Preview of step ${selectedStepIndex + 1}`;
+                const undoLog = createUndoLog(label);
 
                 /**
                  * Dismiss preview when the Escape key is pressed.
@@ -431,7 +442,9 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 };
 
                 /**
-                 * Restore the editor overlay and clean up the preview.
+                 * Restore the editor overlay and clean up the preview. What
+                 * the step's actions changed is put back, whatever the tour's
+                 * "When the tour ends" says: a preview is only a look.
                  */
                 function restoreEditor() {
                     dismissed = true;
@@ -439,6 +452,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                     document.removeEventListener('keydown', dismissOnKey);
                     document.removeEventListener('click', dismissOnClick);
                     activePreviewCleanup = null;
+                    undoLog.putBack();
                     if (currentHighlight) {
                         destroyTour(currentHighlight);
                         currentHighlight = null;
@@ -491,7 +505,15 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                      * @returns {boolean} False once it was dismissed.
                      */
                     isWanted: () => !dismissed,
-                    label: `Preview of step ${selectedStepIndex + 1}`,
+                    label,
+                    /**
+                     * Note a change the step is about to make.
+                     *
+                     * @param {import('../tour/undo-log').Change} change - The change.
+                     */
+                    note: (change) => {
+                        undoLog.note(0, change);
+                    },
                 })
                     .catch((err) => logger.warn('Could not prepare the preview:', err))
                     .then(show);
@@ -723,6 +745,13 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
         if (reevaluateCheck) {
             reevaluateCheck.addEventListener('change', (e) => {
                 tour.reevaluateEachStep = e.target.checked;
+            });
+        }
+
+        const whenTourEndsSelect = overlay.querySelector('.onboard-qs-editor__tour-when-ends');
+        if (whenTourEndsSelect) {
+            whenTourEndsSelect.addEventListener('change', (e) => {
+                tour.whenTourEnds = e.target.value;
             });
         }
 
@@ -1169,6 +1198,29 @@ function buildSeenScopeOptions(tour) {
 }
 
 /**
+ * Build the "When the tour ends" field for a tour, if any of its steps has
+ * actions. A tour saved without the setting, or with an unknown value, puts
+ * everything back, so that option is selected for it.
+ *
+ * @param {object} tour - Tour configuration.
+ * @returns {string} HTML, or an empty string if the setting doesn't apply.
+ */
+function buildWhenTourEndsField(tour) {
+    if (!whenTourEndsApplies(tour)) return '';
+    const options = WHEN_TOUR_ENDS_OPTIONS.map(
+        ({ value, label }) =>
+            `<option value="${escapeAttr(value)}"${(value !== PUT_BACK) === keepsChanges(tour) ? ' selected' : ''}>${escapeHtml(label)}</option>`
+    ).join('');
+    return `
+                    <label class="onboard-qs-editor__field">
+                        <span>When the tour ends ${infoIcon(WHEN_TOUR_ENDS_HELP)}</span>
+                        <select class="onboard-qs-editor__select onboard-qs-editor__tour-when-ends">
+                            ${options}
+                        </select>
+                    </label>`;
+}
+
+/**
  * Build the dialog-size dropdown options for a step.
  *
  * Selects the size the tour runner will render the step with, so a step
@@ -1237,7 +1289,7 @@ function buildStepActionsHtml(step) {
     const actions = stepActions(step);
     const rows = actions.map((action, i) => buildActionRow(action, i, actions.length)).join('');
     return `
-        <h4>Step actions ${infoIcon('What the tour does before it shows this step, in this order. It happens each time the user moves to the step, with Next or Previous. A value starting with = is a formula, evaluated at that moment.')}</h4>
+        <h4>Step actions ${infoIcon('What the tour does before it shows this step, in this order. It happens each time the user moves forward to the step. Previous undoes it. A value starting with = is a formula, evaluated at that moment.')}</h4>
         ${rows || '<div class="onboard-qs-editor__hint onboard-qs-editor__actions-empty">No actions. A step can set variables before it is shown, for example to switch the measure in a chart.</div>'}
         <button class="onboard-qs-btn onboard-qs-btn--small onboard-qs-editor__action-add">+ Add action</button>
         ${
@@ -1475,7 +1527,7 @@ function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
                     <button class="onboard-qs-btn onboard-qs-btn--secondary onboard-qs-editor__preview-step">
                         &#128065; Preview This Step
                     </button>
-                    <small class="onboard-qs-editor__hint onboard-qs-editor__preview-note"${stepActions(step).length > 0 ? '' : ' hidden'}>The preview runs the step's actions too. They change variables in this app, and closing the preview doesn't change them back.</small>
+                    <small class="onboard-qs-editor__hint onboard-qs-editor__preview-note"${stepActions(step).length > 0 ? '' : ' hidden'}>The preview runs the step's actions too. They change variables in this app, and closing the preview puts them back.</small>
                 </div>
                 <div class="onboard-qs-editor__section onboard-qs-editor__actions">
                     ${buildStepActionsHtml(step)}
@@ -1522,6 +1574,7 @@ function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
                         <input type="checkbox" class="onboard-qs-editor__tour-reevaluate" ${tour.reevaluateEachStep === true ? 'checked' : ''} />
                         <span>Update expressions at each step ${infoIcon('Evaluate step titles, descriptions and show conditions, and the button and progress texts, again during the tour: when selections change while a step is shown, and each time the user moves to another step. Steps can then appear or disappear, which changes the step count. When off, they are evaluated once, when the tour starts.')}</span>
                     </label>
+                    ${buildWhenTourEndsField(tour)}
                 </div>
                 <div class="onboard-qs-editor__section">
                     <h4>Overlay &amp; Stage</h4>

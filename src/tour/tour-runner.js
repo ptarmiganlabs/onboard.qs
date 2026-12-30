@@ -12,7 +12,9 @@ import { getDialogSize } from '../util/dialog-size';
 import { defaultTexts } from '../util/default-texts';
 import { isValidCssSelector } from '../util/css-selector';
 import { runStepActions, stepActions, waitsForRedraw } from './step-actions';
+import { createUndoLog } from './undo-log';
 import { waitForRedraw } from './wait-for-redraw';
+import { keepsChanges } from './when-tour-ends';
 import { withTimeout } from './with-timeout';
 
 /**
@@ -378,10 +380,22 @@ let activeTourRefresh = null;
  *
  * Each start makes an object of its own and gives up once this is no longer
  * that object, so an old start can neither act nor release a newer claim.
+ * `putBack` undoes what the start has changed so far.
  *
- * @type {{sheetId: string|null}|null}
+ * @type {{sheetId: string|null, putBack: () => void}|null}
  */
 let startClaim = null;
+
+/**
+ * Give up the start under way, if there is one: the actions it has left are
+ * not run, the tour is not shown, and what it changed is put back at once,
+ * whatever the tour's "When the tour ends" says. Nobody has seen that tour.
+ */
+function giveUpStart() {
+    const claim = startClaim;
+    startClaim = null;
+    claim?.putBack();
+}
 
 /**
  * Whether the sheet a tour belongs to is still the one on screen.
@@ -396,16 +410,17 @@ function isSheetOpen(sheetId) {
 
 /**
  * Whether a tour started by runTour() is running, or is running its first
- * step's actions. A start whose sheet has been left doesn't count: it is
- * given up as soon as it looks.
+ * step's actions. A start whose sheet has been left doesn't count, and is
+ * given up here: what it changed has to be put back before another tour
+ * notes what the app looks like.
  *
  * @param {object} tourConfig - The tour about to be started, for the log message.
  *
  * @returns {boolean} True, after logging that the tour is not started, if another tour is running.
  */
 function anotherTourRunning(tourConfig) {
-    const starting = startClaim !== null && isSheetOpen(startClaim.sheetId);
-    if (!starting && !activeTour?.isActive()) return false;
+    if (startClaim && !isSheetOpen(startClaim.sheetId)) giveUpStart();
+    if (!startClaim && !activeTour?.isActive()) return false;
     logger.info(`Not starting tour "${tourConfig.tourName}": another tour is running`);
     return true;
 }
@@ -496,19 +511,42 @@ export async function runTour(tourConfig, options = {}) {
     // each move when its expressions are evaluated again
     const reportedSelectors = new Set();
 
+    // What the tour's actions change in the app, and the positions of the
+    // steps whose changes are in effect: their actions have run, and Previous
+    // has not undone them
+    const undoLog = createUndoLog(`Tour "${tourConfig.tourName}"`);
+    const inEffect = new Set();
+
     /**
      * Build driver.js steps from this tour, as it evaluates now or did before.
      *
+     * A step whose changes are in effect stays in the tour, whatever its show
+     * condition says now. Its own actions can have hidden it, and Previous
+     * must not go past it: it would leave those changes behind.
+     *
      * @param {object} tour - The tour.
+     * @param {number} [alsoVisible] - Position of another step to keep in it.
      *
      * @returns {Array<object>} driver.js steps.
      */
-    const buildSteps = (tour) =>
-        buildDriverSteps(tour, platformType, codePath, {
+    const buildSteps = (tour, alsoVisible = -1) => {
+        /**
+         * Whether a step is in the tour without its show condition being asked.
+         *
+         * @param {number} i - The step's position in the tour.
+         *
+         * @returns {boolean} True if it is.
+         */
+        const stays = (i) => i === alsoVisible || inEffect.has(i);
+        const steps = Array.isArray(tour.steps)
+            ? tour.steps.map((step, i) => (stays(i) ? { ...step, showCondition: undefined } : step))
+            : [];
+        return buildDriverSteps({ ...tour, steps }, platformType, codePath, {
             allowedUriPatterns,
             reportedSelectors,
             themeClass,
         });
+    };
 
     // Both are replaced at each move when the tour's expressions are
     // evaluated again, and always together
@@ -562,7 +600,7 @@ export async function runTour(tourConfig, options = {}) {
     let appReported = false;
 
     /**
-     * Run the actions of a step about to be shown.
+     * Run the actions of a step about to be shown, and note what they change.
      *
      * @param {object} step - Step configuration from the tour.
      * @param {number} configIndex - The step's index in the tour.
@@ -580,17 +618,26 @@ export async function runTour(tourConfig, options = {}) {
             appReported = true;
             return false;
         }
+        inEffect.add(configIndex);
         return runStepActions(step, {
             app,
             isWanted,
             label: `Tour "${tourConfig.tourName}", step ${configIndex + 1}`,
+            /**
+             * Note a change the step is about to make.
+             *
+             * @param {import('./undo-log').Change} change - The change.
+             */
+            note: (change) => {
+                undoLog.note(configIndex, change);
+            },
         });
     };
 
     /**
      * Read the tour again after a step's actions, so the step shows what they
-     * changed. The step itself is kept, with its new text, even if they made
-     * its show condition hide it: its actions have been run, so it is shown.
+     * changed. The step itself is kept, with its new text, even if its show
+     * condition hides it now: the sheet is ready for it, so it is shown.
      *
      * @param {{tour: object, steps: Array<object>, index: number}} plan - The step to show.
      * @param {number} configIndex - The step's index in the tour.
@@ -600,48 +647,47 @@ export async function runTour(tourConfig, options = {}) {
      */
     const readAfterActions = async (plan, configIndex) => {
         const currentTour = await readCurrentTour(getLayout, tourConfig);
-        if (!Array.isArray(currentTour?.steps)) return plan;
-        const currentSteps = buildSteps({
-            ...currentTour,
-            steps: currentTour.steps.map((step, i) =>
-                i === configIndex ? { ...step, showCondition: undefined } : step
-            ),
-        });
+        if (!currentTour) return plan;
+        const currentSteps = buildSteps(currentTour, configIndex);
         const index = currentSteps.findIndex((step) => step._configIndex === configIndex);
         return index === -1 ? plan : { tour: currentTour, steps: currentSteps, index };
     };
 
     /**
-     * Get the sheet ready for a step: run its actions, read the tour again
-     * if it updates its expressions at each step, switch to the step's tab,
-     * and wait for its object to redraw if the step asks for that. The tour
-     * is then read once more, because that wait can take seconds.
+     * Get the sheet ready for a step: run its actions, unless what they did
+     * is still in effect, read the tour again if it updates its expressions
+     * at each step, switch to the step's tab, and wait for its object to
+     * redraw if the step asks for that. The tour is then read once more,
+     * because that wait can take seconds.
      *
      * @param {{tour: object, steps: Array<object>, index: number}} plan - The step to show, and the
      *   tour and steps it is in.
      * @param {() => boolean} isWanted - Whether the step is still to be shown.
-     * @param {boolean} [withActions] - False for a step that is only shown again.
+     * @param {object|null} [undone] - The step that Previous leaves, if its changes were put back.
+     *   That changes the sheet too, so the wait is also made if this step asks for it.
      *
      * @returns {Promise<{tour: object, steps: Array<object>, index: number}>} The step to show,
      *   with its new text and position.
      */
-    const prepareStep = async (plan, isWanted, withActions = true) => {
+    const prepareStep = async (plan, isWanted, undone = null) => {
         const configIndex = plan.steps[plan.index]._configIndex;
         const step = plan.tour.steps[configIndex];
         let next = plan;
-        let changed = false;
-        if (withActions && stepActions(step).length > 0) {
-            changed = await runActions(step, configIndex, isWanted);
+        let changed = undone !== null;
+        if (stepActions(step).length > 0 && !inEffect.has(configIndex)) {
+            const ran = await runActions(step, configIndex, isWanted);
             if (!isWanted()) return next;
-            if (changed && reevaluateEachStep) next = await readAfterActions(plan, configIndex);
+            if (ran && reevaluateEachStep) next = await readAfterActions(plan, configIndex);
             if (!isWanted()) return next;
+            changed ||= ran;
         }
 
         const target = next.steps[next.index];
         if (isInTab(target)) {
             await ensureTabVisible(target._targetObjectId, platformType, codePath);
         }
-        if (changed && target._targetObjectId && waitsForRedraw(step) && isWanted()) {
+        const waits = waitsForRedraw(step) || waitsForRedraw(undone);
+        if (changed && target._targetObjectId && waits && isWanted()) {
             await waitForRedraw(app, target._targetObjectId, target._cssSelector);
             // A selection can have been made in the meantime, and
             // refreshShownStep() leaves a move under way alone
@@ -658,12 +704,13 @@ export async function runTour(tourConfig, options = {}) {
      *
      * @param {number} activeIdx - Index of the step being left.
      * @param {number} direction - 1 to move forward, -1 to move back.
+     * @param {boolean} undone - Whether the changes of the step being left were put back.
      *
      * @returns {Promise<{tour: object, steps: Array<object>, index: number}|null>} The step to move
      *   to (its index is out of range when the tour ends), and the tour and steps it is in. Null to
      *   stay on the step shown.
      */
-    const findTarget = async (activeIdx, direction) => {
+    const findTarget = async (activeIdx, direction, undone) => {
         const plan = { tour: shownTour, steps, index: activeIdx + direction };
         // Moving past either end does what the popover offered: "Done" ends
         // the tour, as Previous does on the first step
@@ -673,7 +720,7 @@ export async function runTour(tourConfig, options = {}) {
         // A tour closed meanwhile, or followed by another one, is left alone
         if (!currentTour || !isRunning()) return plan;
 
-        const currentSteps = buildSteps(currentTour);
+        let currentSteps = buildSteps(currentTour);
         const leaving = steps[activeIdx]._configIndex;
         // Steps are in tour order, so the last step before the one being
         // left is at the number of steps before it, minus one
@@ -686,7 +733,10 @@ export async function runTour(tourConfig, options = {}) {
             // No later step is visible now, so Next ends the tour
             if (direction > 0) return { ...plan, index: steps.length };
             // No earlier step is: show the step being left again, with its
-            // new text and Previous disabled, unless it's hidden now too
+            // new text and Previous disabled, unless it's hidden now too.
+            // One whose changes were put back has to make them again, so it
+            // is shown again either way.
+            if (undone) currentSteps = buildSteps(currentTour, leaving);
             currentIdx = currentSteps.findIndex((step) => step._configIndex === leaving);
             if (currentIdx === -1) return null;
         }
@@ -721,6 +771,12 @@ export async function runTour(tourConfig, options = {}) {
      * Move to the next or previous step, after getting the sheet ready for
      * it. Replaces driver.js's own moves.
      *
+     * Previous first puts back what the step being left changed, so the
+     * earlier step is shown with the app as it was. The earlier step's own
+     * changes are still in effect, so its actions are not run again. On the
+     * first step Previous ends the tour, and nothing is put back here: that
+     * is up to the tour's "When the tour ends".
+     *
      * @param {number} direction - 1 for Next, -1 for Previous.
      *
      * @returns {Promise<void>} Resolves once the move is made, or given up.
@@ -732,10 +788,19 @@ export async function runTour(tourConfig, options = {}) {
         const leaving = steps[activeIdx]?._configIndex;
         let plan = { tour: shownTour, steps, index: activeIdx + direction };
         try {
-            plan = await findTarget(activeIdx, direction);
+            let undone = null;
+            let allPutBack = true;
+            if (direction < 0 && steps[plan.index] && inEffect.delete(leaving)) {
+                undone = shownTour.steps[leaving];
+                allPutBack = await undoLog.putBack(leaving);
+            }
+            plan = await findTarget(activeIdx, direction, undone !== null);
             const target = plan?.steps[plan.index];
             if (target && isRunning()) {
-                plan = await prepareStep(plan, isRunning, target._configIndex !== leaving);
+                // If something could not be put back, running the step's own
+                // actions again gets closest to what the user saw on it
+                if (!allPutBack) inEffect.delete(target._configIndex);
+                plan = await prepareStep(plan, isRunning, undone);
             }
         } catch (err) {
             // Move with the steps there are, rather than stay stuck on this one
@@ -785,10 +850,18 @@ export async function runTour(tourConfig, options = {}) {
     let first = { tour: tourConfig, steps, index: 0 };
     if (stepActions(tourConfig.steps[steps[0]._configIndex]).length > 0) {
         if (!canStart(tourConfig, sheetId)) return null;
-        const claim = { sheetId: sheetId || null };
+        const claim = {
+            sheetId: sheetId || null,
+            /**
+             * Put back what the actions have changed so far.
+             */
+            putBack: () => {
+                undoLog.putBack();
+            },
+        };
         startClaim = claim;
         /**
-         * Whether this start has not been given up, by cancelStart() or by
+         * Whether this start has not been given up, by giveUpStart() or by
          * the user leaving the sheet.
          *
          * @returns {boolean} True while the tour is to be shown.
@@ -847,7 +920,16 @@ export async function runTour(tourConfig, options = {}) {
          */
         onPrevClick: () => move(-1),
         /**
-         * Callback invoked when the driver.js tour is destroyed.
+         * End the tour when the user closes it, or moves past either end.
+         * With this callback, driver.js leaves that to it. It is called
+         * also in the tour's first moments, when onDestroyed isn't.
+         */
+        onDestroyStarted: () => {
+            driverObj.destroy();
+        },
+        /**
+         * Callback invoked when the driver.js tour is destroyed. driver.js
+         * leaves it out until the first step's animation is done, 0.4 s.
          */
         onDestroyed: () => {
             if (startFailed) return;
@@ -871,11 +953,24 @@ export async function runTour(tourConfig, options = {}) {
     // no await between here and drive(), so two tours started at the same
     // moment can't both run, and a tour isn't shown on a sheet the user
     // moved to in the meantime.
-    if (!canStart(tourConfig, sheetId)) return null;
+    if (!canStart(tourConfig, sheetId)) {
+        undoLog.putBack();
+        return null;
+    }
 
     logger.info(`Starting tour "${tourConfig.tourName}" with ${steps.length} steps`);
 
     const driverObj = driver(driverConfig);
+    const { destroy } = driverObj;
+    /**
+     * End the tour. However it ends, it ends here: the user's ways through
+     * onDestroyStarted, the others through destroyTour() and abandonTour().
+     * A second call finds nothing left to put back.
+     */
+    driverObj.destroy = () => {
+        if (startFailed || !keepsChanges(tourConfig)) undoLog.putBack();
+        destroy();
+    };
     activeTour = driverObj;
     activeTourSheetId = sheetId || null;
     activeTourRefresh =
@@ -1043,17 +1138,19 @@ export function destroyTour(driverObj) {
 
 /**
  * Give up a start under way on the given sheet: the actions its first step
- * has left are not run, and the tour is not shown.
+ * has left are not run, the tour is not shown, and what it changed is put
+ * back.
  *
  * @param {string} sheetId - The sheet.
  */
 export function cancelStart(sheetId) {
-    if (sheetId && startClaim?.sheetId === sheetId) startClaim = null;
+    if (sheetId && startClaim?.sheetId === sheetId) giveUpStart();
 }
 
 /**
  * Close the running tour if it was started on the given sheet, and give up a
- * start under way there, so the actions it has left are not run.
+ * start under way there, so the actions it has left are not run. Either way,
+ * what the tour changed is put back, unless it keeps its changes.
  *
  * Called once the user has left that sheet. The tour overlay blocks most
  * clicks, but a step can leave a button or link that goes to another sheet

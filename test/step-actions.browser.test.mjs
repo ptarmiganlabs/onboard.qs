@@ -1,8 +1,8 @@
 /**
- * Tests for step actions (#363) in headless Chrome, with the real tour
- * editor, tour runner and driver.js and a fake Qlik app: the editor's Step
- * actions section, its step preview, and a tour whose popover waits for a
- * chart to redraw.
+ * Tests for step actions (#363) and for putting back what they changed (#364)
+ * in headless Chrome, with the real tour editor, tour runner and driver.js and
+ * a fake Qlik app: the editor's Step actions section, its step preview, a tour
+ * whose popover waits for a chart to redraw, and the ways a tour ends.
  *
  * It uses the puppeteer that md-to-pdf brings in, and the tests are skipped
  * when that or its Chrome isn't there.
@@ -83,24 +83,31 @@ async function openPage() {
         window.log = [];
         window.variables = { vMeasure: 'Sales', vYear: '2025' };
         let calculated = Promise.resolve();
+        const change = async (name, value) => {
+            window.variables[name] = value;
+            window.log.push(`${name}=${value}`);
+            calculated = wait(150);
+            calculated.then(async () => {
+                const chart = document.querySelector('.qv-object-chart1');
+                chart.textContent = 'drawing';
+                await wait(100);
+                chart.textContent = window.variables.vMeasure;
+                window.log.push('drawn');
+            });
+        };
         window.app = {
             checkExpression: async () => ({ qErrorMsg: '' }),
             evaluate: async (formula) => `result of ${formula}`,
             getVariableByName: async (name) => {
                 if (!(name in window.variables)) throw new Error('Object not found');
                 return {
-                    setStringValue: async (value) => {
-                        window.variables[name] = value;
-                        window.log.push(`${name}=${value}`);
-                        calculated = wait(150);
-                        calculated.then(async () => {
-                            const chart = document.querySelector('.qv-object-chart1');
-                            chart.textContent = 'drawing';
-                            await wait(100);
-                            chart.textContent = window.variables.vMeasure;
-                            window.log.push('drawn');
-                        });
-                    },
+                    getRawContent: async () => window.variables[name],
+                    getLayout: async () => ({
+                        qText: window.variables[name],
+                        qNum: Number(window.variables[name]),
+                    }),
+                    setStringValue: (value) => change(name, value),
+                    setDualValue: (text) => change(name, text),
                 };
             },
             getObject: async () => ({ getLayout: () => calculated }),
@@ -134,13 +141,17 @@ async function openPage() {
  * @param {object} [options.params] - openTourEditor() parameters to add.
  * @param {object} [options.layout] - Layout properties to add.
  * @param {object[]} [options.stored] - The steps as stored, when they differ from the layout's.
+ * @param {object} [options.tour] - Tour settings to add.
  * @returns {Promise<void>} Resolves once the editor is open.
  */
-async function openEditor(steps, { pick = 0, params = {}, layout = {}, stored = steps } = {}) {
+async function openEditor(
+    steps,
+    { pick = 0, params = {}, layout = {}, stored = steps, tour = {} } = {}
+) {
     await openPage();
     await page.evaluate(
-        async (steps, params, layout, stored) => {
-            const tours = [{ tourId: 't1', tourName: 'Demo', steps }];
+        async (steps, params, layout, stored, tour) => {
+            const tours = [{ tourId: 't1', tourName: 'Demo', ...tour, steps }];
             window.saved = [];
             const properties = () => ({
                 ...layout,
@@ -161,7 +172,8 @@ async function openEditor(steps, { pick = 0, params = {}, layout = {}, stored = 
         steps,
         params,
         layout,
-        stored
+        stored,
+        tour
     );
     if (pick !== null) await pickStep(pick);
 }
@@ -261,6 +273,10 @@ test('actions are added, filled in, moved and deleted, and Save stores them', as
     await page.type(inRow(1, 'value'), "=Year(Today()) & '<b>'");
     await page.click(ADD);
     assert.equal(await page.$eval(NOTE, (note) => note.hidden), false);
+    assert.match(
+        await page.$eval(NOTE, (note) => note.textContent),
+        /closing the preview puts them back/
+    );
 
     await page.click(inRow(1, 'up'));
     assert.equal(await focused(), 'down 0');
@@ -543,6 +559,156 @@ test('the time a preview stays on screen starts once its actions have run', asyn
     assert.equal(await editorShows(), true);
 });
 
+/** What the app's variables hold before a tour or preview. */
+const BEFORE = { vMeasure: 'Sales', vYear: '2025' };
+
+/**
+ * Read the app's variables.
+ *
+ * @returns {Promise<Record<string, string>>} Their values, by name.
+ */
+const variables = () => page.evaluate(() => window.variables);
+
+/** The ways a preview closes. */
+const CLOSINGS = {
+    Escape: pressEscape,
+    'a click': async () => {
+        // driver.js's CSS puts the popover above the overlay
+        await page.addStyleTag({ path: DRIVER_CSS });
+        await page.click('.driver-popover-title');
+    },
+    'its time running out': () =>
+        page.waitForFunction(() => !document.querySelector('.driver-popover'), { timeout: 3000 }),
+    // Its buttons are hidden during a preview, but closing it cleans up all the same
+    'the editor closing': () =>
+        page.$eval('.onboard-qs-editor__cancel', (button) => button.click()),
+};
+
+for (const [name, close] of Object.entries(CLOSINGS)) {
+    test(`a preview closed by ${name} puts back what it changed (#364)`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        await openEditor([
+            {
+                ...dialogStep,
+                actions: [set('vYear', '1'), set('vMeasure', 'A'), set('vYear', '2')],
+            },
+        ]);
+        await page.evaluate(() => {
+            // The preview's 5 seconds pass in 500 ms here
+            const { setTimeout: original } = window;
+            window.setTimeout = (work, ms) => original(work, ms === 5000 ? 500 : ms);
+        });
+        await page.click(PREVIEW);
+        await page.waitForSelector('.driver-popover');
+        assert.deepEqual(await variables(), { vMeasure: 'A', vYear: '2' });
+        await close();
+        assert.deepEqual(await variables(), BEFORE);
+        assert.equal(await page.$('.driver-popover'), null);
+    });
+}
+
+test('a preview puts back what it changed also for a tour that keeps its changes (#364)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([{ ...dialogStep, actions: [set('vYear', '1')] }], {
+        tour: { whenTourEnds: 'keep' },
+    });
+    // Twice, so the second preview starts from what the first one put back
+    for (let i = 0; i < 2; i += 1) {
+        await page.click(PREVIEW);
+        await page.waitForSelector('.driver-popover');
+        assert.deepEqual(await variables(), { ...BEFORE, vYear: '1' });
+        await pressEscape();
+        assert.deepEqual(await variables(), BEFORE);
+    }
+});
+
+/**
+ * Start a tour on a fresh page, without waiting for its popover.
+ *
+ * @param {object[]} steps - The tour's steps.
+ * @param {object} [settings] - Tour settings to add.
+ * @returns {Promise<void>} Resolves once the tour runs.
+ */
+async function startTour(steps, settings = {}) {
+    await openPage();
+    await page.evaluate(
+        async (tour) => {
+            window.onboard.extensionState.app = window.app;
+            await window.onboard.runTour(tour, { platformType: 'client-managed' });
+        },
+        { tourId: 't1', tourName: 'Demo', steps, ...settings }
+    );
+}
+
+/**
+ * Click one of the popover's buttons. Not page.click(): without driver.js's
+ * CSS the overlay can lie over the button.
+ *
+ * @param {'next'|'prev'|'close'} name - The button.
+ * @returns {Promise<void>} Resolves once it was clicked.
+ */
+const clickButton = (name) => page.$eval(`.driver-popover-${name}-btn`, (button) => button.click());
+
+/** The ways the user ends a tour with one step. */
+const ENDINGS = {
+    'Escape at once': () => page.keyboard.press('Escape'),
+    'the close button at once': () => clickButton('close'),
+    'Done at once': () => clickButton('next'),
+    // driver.js tells of the end in another way once the first animation is done
+    'Escape later': async () => {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await page.keyboard.press('Escape');
+    },
+};
+
+for (const [name, end] of Object.entries(ENDINGS)) {
+    test(`a tour ended by ${name} puts back or keeps what it changed (#364)`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        const steps = [{ ...dialogStep, actions: [set('vYear', '1')] }];
+        for (const [whenTourEnds, after] of [
+            [undefined, BEFORE],
+            ['keep', { ...BEFORE, vYear: '1' }],
+        ]) {
+            await startTour(steps, { whenTourEnds });
+            await page.waitForSelector('.driver-popover-close-btn');
+            assert.equal((await variables()).vYear, '1');
+            await end();
+            await page.waitForFunction(() => !document.querySelector('.driver-popover'));
+            assert.deepEqual(await variables(), after);
+            await page.close();
+        }
+        page = null;
+    });
+}
+
+test('Previous shows the earlier step once the chart is back as it was (#364)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await startTour([
+        { ...chartStep, popoverTitle: 'First' },
+        { ...chartStep, actions: [set('vMeasure', 'Margin')], waitForRedraw: true },
+    ]);
+    const shows = (title) =>
+        page.waitForFunction(
+            (title) => window.log.at(-1).startsWith(`${title} over`),
+            { timeout: 6000 },
+            title
+        );
+    await shows('First');
+    await clickButton('next');
+    await shows('Chart');
+    await clickButton('prev');
+    await shows('First');
+    assert.deepEqual(await page.evaluate(() => window.log), [
+        'First over Sales',
+        'vMeasure=Margin',
+        'drawn',
+        'Chart over Margin',
+        'vMeasure=Sales',
+        'drawn',
+        'First over Sales',
+    ]);
+});
+
 /**
  * Run a tour with a dialog and then the chart, whose step sets the measure,
  * and click Next.
@@ -552,20 +718,12 @@ test('the time a preview stays on screen starts once its actions have run', asyn
  *   shown.
  */
 async function runChartTour(waitForRedraw) {
-    await openPage();
-    await page.evaluate(
-        async (steps) => {
-            window.onboard.extensionState.app = window.app;
-            await window.onboard.runTour(
-                { tourId: 't1', tourName: 'Demo', steps },
-                { platformType: 'client-managed' }
-            );
-        },
-        [dialogStep, { ...chartStep, actions: [set('vMeasure', 'Margin')], waitForRedraw }]
-    );
+    await startTour([
+        dialogStep,
+        { ...chartStep, actions: [set('vMeasure', 'Margin')], waitForRedraw },
+    ]);
     await page.waitForSelector('.driver-popover-next-btn');
-    // Not page.click(): without driver.js's CSS the overlay can lie over the button
-    await page.$eval('.driver-popover-next-btn', (button) => button.click());
+    await clickButton('next');
     await page.waitForFunction(
         () => window.log.includes('drawn') && window.log.some((e) => e.startsWith('Chart over')),
         { timeout: 6000 }

@@ -1,7 +1,8 @@
 /**
  * Tests for importing tours (src/tour/tour-io.js) with the real DOMPurify, in
- * headless Chrome: imported plain-text fields keep their text (#321), and
- * step actions are cleaned but kept (#363).
+ * headless Chrome: imported plain-text fields keep their text (#321), step
+ * actions are cleaned but kept (#363), and so is what happens to their changes
+ * when the tour ends (#364).
  *
  * The import runs through importFromFile() as in the tour editor, with the
  * file picker answered by puppeteer. It uses the puppeteer that md-to-pdf
@@ -311,11 +312,12 @@ test('malformed step actions are cleaned on import (#363)', async (t) => {
     });
 });
 
-test('exported step actions are the same once imported again (#363)', async (t) => {
+test('exported step actions, and what happens when the tour ends, are the same once imported again (#363, #364)', async (t) => {
     if (unavailable) return t.skip(unavailable);
     const tour = {
         tourId: 't1',
         tourName: 'Round trip',
+        whenTourEnds: 'keep',
         steps: [
             {
                 popoverTitle: 'One',

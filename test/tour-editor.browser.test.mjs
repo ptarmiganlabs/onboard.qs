@@ -1,8 +1,9 @@
 /**
  * Tests for the tour editor, with the real src/ui/tour-editor.js in headless
  * Chrome and a fake model: the "Remember 'seen' for" setting (#374), when the
- * field is shown, what it starts at and what Save stores; and a linked copy
- * of a master item, whose tours are shown read-only (#375).
+ * field is shown, what it starts at and what Save stores; the same for "When
+ * the tour ends" (#364); and a linked copy of a master item, whose tours are
+ * shown read-only (#375).
  *
  * It uses the puppeteer that md-to-pdf brings in, and the tests are skipped
  * when that or its Chrome isn't there.
@@ -193,6 +194,85 @@ test('the choice is kept when switching tours, and Save stores it', async (t) =>
             ['news', 'app'],
             ['other', 'sheet'],
         ]);
+    } finally {
+        await page.close();
+    }
+});
+
+/**
+ * A tour whose second step sets a variable.
+ *
+ * @param {string} tourId - Tour ID.
+ * @param {object} [settings] - Settings to add.
+ * @returns {object} The tour.
+ */
+const tourWithActions = (tourId, settings = {}) => {
+    const plain = tour(tourId, settings);
+    const actions = [{ type: 'setVariable', variable: 'vYear', value: '1' }];
+    return { ...plain, steps: [...plain.steps, { ...plain.steps[0], actions }] };
+};
+
+const WHEN_TOUR_ENDS = '.onboard-qs-editor__tour-when-ends';
+
+/**
+ * Read "When the tour ends" in the editor.
+ *
+ * @returns {Promise<string|null>} Its value, or null if it isn't there.
+ */
+const whenTourEnds = () =>
+    page.evaluate((selector) => document.querySelector(selector)?.value ?? null, WHEN_TOUR_ENDS);
+
+test('When the tour ends shows for a tour with step actions, and puts back unless it says keep (#364)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([
+        tour('plain', { whenTourEnds: 'keep' }),
+        tourWithActions('before'),
+        tourWithActions('restore', { whenTourEnds: 'restore' }),
+        tourWithActions('keep', { whenTourEnds: 'keep' }),
+        tourWithActions('later', { whenTourEnds: 'askTheUser' }),
+    ]);
+    try {
+        const shown = [];
+        for (let i = 0; i < 5; i += 1) {
+            await pick(i);
+            shown.push(await whenTourEnds());
+        }
+        assert.deepEqual(shown, [null, 'restore', 'restore', 'keep', 'restore']);
+
+        // It appears with the tour's first action
+        await pick(0);
+        await page.click('.onboard-qs-editor__step-item[data-step-index="0"]');
+        await page.click('.onboard-qs-editor__action-add');
+        await pick(0);
+        assert.equal(await whenTourEnds(), 'keep');
+    } finally {
+        await page.close();
+    }
+});
+
+test('When the tour ends is kept when switching tours, and Save stores what was chosen (#364)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([
+        tourWithActions('chosen'),
+        tourWithActions('back', { whenTourEnds: 'keep' }),
+        tourWithActions('untouched'),
+        tourWithActions('later', { whenTourEnds: 'askTheUser' }),
+    ]);
+    try {
+        await set(WHEN_TOUR_ENDS, 'keep');
+        await pick(1);
+        await set(WHEN_TOUR_ENDS, 'restore');
+        await pick(0);
+        assert.equal(await whenTourEnds(), 'keep');
+        await page.click('.onboard-qs-editor__add-tour');
+
+        await page.click('.onboard-qs-editor__save');
+        await page.waitForFunction(() => window.saved.length > 0);
+        assert.deepEqual(
+            await page.evaluate(() => window.saved.at(-1).tours.map((t) => t.whenTourEnds ?? null)),
+            // A value from a later version is left for it, and a new tour puts back
+            ['keep', 'restore', null, 'askTheUser', 'restore']
+        );
     } finally {
         await page.close();
     }
