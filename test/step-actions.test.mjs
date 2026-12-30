@@ -4,75 +4,26 @@
  * takes too long, or is still running when the tour is closed, its sheet is
  * left, or another tour is started.
  *
- * The real tour-runner.js and step-actions.js are bundled with esbuild, with
- * the stand-ins test/tour-runner.test.mjs uses. The Qlik app is a fake that
- * records what is done to its variables.
+ * What a tour puts back is tested in test/step-undo.test.mjs. Both use
+ * test/support/step-actions-harness.mjs.
  *
  * Run with `npm test`.
  */
 import { test, before, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import * as esbuild from 'esbuild';
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, '..');
-const tourDir = path.join(root, 'src', 'tour');
-const stubsPath = path.join(here, 'support', 'stubs.js');
-const fakeDriverPath = path.join(here, 'support', 'fake-driver.js');
-const stubbedImports = [
-    '../util/logger',
-    '../util/markdown',
-    '../platform/index',
-    './tour-storage',
-    '../util/tab-switcher',
-];
+import {
+    fakeApp,
+    hold,
+    loadTourRunner,
+    set,
+    settle,
+    step,
+} from './support/step-actions-harness.mjs';
 
 let runner;
 
 before(async () => {
-    const outfile = path.join(
-        await mkdtemp(path.join(os.tmpdir(), 'onboard-qs-test-')),
-        'step-actions.mjs'
-    );
-    await esbuild.build({
-        stdin: {
-            contents: [
-                `export { runTour, refreshRunningTour, closeTourForSheet } from ${JSON.stringify(path.join(tourDir, 'tour-runner.js'))};`,
-                `export { handleAutoStart, endAutoStartVisit } from ${JSON.stringify(path.join(tourDir, 'tour-helpers.js'))};`,
-                `export * from ${JSON.stringify(path.join(tourDir, 'step-actions.js'))};`,
-                `export { waitForRedraw } from ${JSON.stringify(path.join(tourDir, 'wait-for-redraw.js'))};`,
-                `export { listVariables } from ${JSON.stringify(path.join(tourDir, 'variable-list.js'))};`,
-                `export { extensionState } from ${JSON.stringify(path.join(root, 'src', 'util', 'extension-state.js'))};`,
-                `export * from ${JSON.stringify(fakeDriverPath)};`,
-                `export { default as logger, seen, sheet, elements } from ${JSON.stringify(stubsPath)};`,
-            ].join('\n'),
-            resolveDir: root,
-        },
-        bundle: true,
-        format: 'esm',
-        platform: 'node',
-        outfile,
-        logLevel: 'silent',
-        plugins: [
-            {
-                name: 'stubs',
-                setup(build) {
-                    build.onResolve({ filter: /^driver\.js$/ }, () => ({ path: fakeDriverPath }));
-                    build.onResolve({ filter: /^\.\.?\// }, (args) =>
-                        path.dirname(args.importer) === tourDir &&
-                        stubbedImports.includes(args.path)
-                            ? { path: stubsPath }
-                            : undefined
-                    );
-                },
-            },
-        ],
-    });
-    runner = await import(pathToFileURL(outfile).href);
+    runner = await loadTourRunner();
 });
 
 /** The fake app of the test that is running. */
@@ -87,75 +38,6 @@ beforeEach(() => {
     runner.sheet.id = 'sheet1';
     app = fakeApp();
     runner.extensionState.app = app;
-});
-
-/**
- * A Qlik app with a few variables, which logs every change to them.
- *
- * `calls` holds what was asked of it and `sets` what was set, as `vName=text`.
- * `formulas` gives what evaluate() returns, and `invalid` the formulas that
- * can't be parsed. `unknown` gives, by formula, where it names a field the app
- * doesn't have. A test replaces a method to make it fail or never answer.
- *
- * @returns {object} The app.
- */
-function fakeApp() {
-    const fake = {
-        id: 'app1',
-        calls: [],
-        sets: [],
-        variables: { vMeasure: 'Sales', vYear: '2025', vOther: '' },
-        formulas: {},
-        invalid: [],
-        unknown: {},
-        checkExpression: async (formula) => {
-            fake.calls.push(`check ${formula}`);
-            return {
-                qErrorMsg: fake.invalid.includes(formula) ? 'Error in expression' : '',
-                qBadFieldNames: fake.unknown[formula] ?? [],
-                qDangerousFieldNames: [],
-            };
-        },
-        evaluate: async (formula) => {
-            fake.calls.push(`evaluate ${formula}`);
-            return fake.formulas[formula] ?? '-';
-        },
-        getVariableByName: async (name) => {
-            fake.calls.push(`get ${name}`);
-            if (!Object.hasOwn(fake.variables, name)) throw new Error('Object not found');
-            return {
-                setStringValue: async (text) => {
-                    fake.variables[name] = text;
-                    fake.sets.push(`${name}=${text}`);
-                },
-            };
-        },
-    };
-    return fake;
-}
-
-/**
- * An action that sets a variable.
- *
- * @param {string} variable - Variable name.
- * @param {string|number} value - Value or formula.
- * @returns {object} The action.
- */
-const set = (variable, value) => ({ type: 'setVariable', variable, value });
-
-/**
- * A standalone step.
- *
- * @param {string} popoverTitle - Its title.
- * @param {unknown} [actions] - Its actions; left out when undefined.
- * @param {object} [settings] - More settings.
- * @returns {object} The step.
- */
-const step = (popoverTitle, actions, settings = {}) => ({
-    selectorType: 'none',
-    popoverTitle,
-    ...(actions === undefined ? {} : { actions }),
-    ...settings,
 });
 
 /**
@@ -185,37 +67,6 @@ const last = () => runner.shown.at(-1);
  * @returns {string[]} Titles, and 'destroyed' for a tour that ended.
  */
 const titles = () => runner.shown.map((entry) => entry.title ?? entry);
-
-/**
- * Make one method of an object wait until it is released.
- *
- * @param {object} target - The object.
- * @param {string} method - Name of the method.
- * @returns {{release: () => void, called: Promise<void>}} Lets the waiting calls go on, and
- *   resolves once there is one.
- */
-function hold(target, method) {
-    const original = target[method];
-    const waiting = [];
-    let reached;
-    const called = new Promise((resolve) => {
-        reached = resolve;
-    });
-    target[method] = async (...args) => {
-        const turn = new Promise((resolve) => waiting.push(resolve));
-        reached();
-        await turn;
-        return original(...args);
-    };
-    return { release: () => waiting.splice(0).forEach((resolve) => resolve()), called };
-}
-
-/**
- * Let everything that can go on without a timer do so.
- *
- * @returns {Promise<void>} Resolves in a later turn of the event loop.
- */
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 // ---------------------------------------------------------------------------
 // Running the actions
@@ -455,13 +306,6 @@ test('a step hidden by its show condition runs none of its actions', async () =>
     assert.deepEqual(app.sets, ['vYear=2026']);
 });
 
-test('Previous runs the actions of the step it goes back to', async () => {
-    await start([step('One', [set('vYear', '1')]), step('Two', [set('vYear', '2')])]);
-    await runner.clickNext();
-    await runner.clickPrevious();
-    assert.deepEqual(app.sets, ['vYear=1', 'vYear=2', 'vYear=1']);
-});
-
 test('two quick clicks on Next run the actions once', async () => {
     const held = hold(app, 'getVariableByName');
     await start([step('One'), step('Two', [set('vYear', '2')]), step('Three')]);
@@ -476,12 +320,13 @@ test('two quick clicks on Next run the actions once', async () => {
     assert.equal(last().title, 'Two');
 });
 
-test('Done runs nothing', async () => {
-    await start([step('One', [set('vYear', '1')])]);
-    app.sets.length = 0;
+test('Done runs no actions', async () => {
+    await start([step('One', [set('vYear', '=1+1')])]);
+    const evaluated = () => app.calls.filter((call) => call.startsWith('evaluate')).length;
+    assert.equal(evaluated(), 1);
     await runner.clickNext();
     assert.equal(last(), 'destroyed');
-    assert.deepEqual(app.sets, []);
+    assert.equal(evaluated(), 1);
 });
 
 // ---------------------------------------------------------------------------
@@ -562,8 +407,11 @@ test('steps shown or hidden by the actions of the first step move it in the coun
     assert.equal(last().progress, '2 of 2');
     assert.equal(last().nextButton, 'Finish');
     assert.equal(last().previousShown, true);
+    // With what One changed put back, there is no Intro to go back to
     await runner.clickPrevious();
-    assert.equal(last().title, 'Intro');
+    assert.equal(last().title, 'One');
+    assert.equal(last().progress, '2 of 2');
+    assert.equal(app.variables.vYear, '1');
 });
 
 test('the steps of the tour on screen are not changed until the step is shown', async () => {
@@ -583,7 +431,7 @@ test('the steps of the tour on screen are not changed until the step is shown', 
     assert.equal(last().title, 'Two 2');
 });
 
-test('a step shown again runs no actions', async () => {
+test('a step shown again runs its actions only if Previous has undone them', async () => {
     let hideFirst = false;
     const { started, layout } = startUpdating((v) => [
         step('One', undefined, { showCondition: hideFirst ? '0' : '1' }),
@@ -596,12 +444,13 @@ test('a step shown again runs no actions', async () => {
     app.variables.vMeasure = 'Cost';
     runner.refreshRunningTour(layout());
     assert.equal(last().description, 'Measure Cost');
+    assert.deepEqual(app.sets, []);
     // With no earlier step left, Previous shows the same step again
     hideFirst = true;
     await runner.clickPrevious();
     assert.equal(last().title, 'Two');
     assert.equal(last().progress, '1 of 1');
-    assert.deepEqual(app.sets, []);
+    assert.deepEqual(app.sets, ['vYear=2025', 'vYear=2']);
 });
 
 test('a step without actions reads the layout once, one with actions twice', async () => {
@@ -669,7 +518,8 @@ test('a start that throws leaves nothing behind that blocks the next one', async
 
     await start([step('Three', [set('vYear', '3')])]);
     assert.equal(last().title, 'Three');
-    assert.deepEqual(app.sets, ['vYear=1', 'vYear=2', 'vYear=3']);
+    // Neither of the first two leaves its year behind
+    assert.deepEqual(app.sets, ['vYear=1', 'vYear=2025', 'vYear=2', 'vYear=2025', 'vYear=3']);
 });
 
 test('leaving the sheet during a start gives it up, and the next sheet starts its own tour', async () => {

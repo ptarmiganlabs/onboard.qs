@@ -16,6 +16,7 @@
  */
 
 import logger from '../util/logger';
+import { putBacksDone } from './undo-log';
 import { TimeoutError, withTimeout } from './with-timeout';
 
 /** The type of an action that sets a Qlik variable. */
@@ -192,35 +193,85 @@ async function resolveValue(value, app) {
 }
 
 /**
+ * Find out how to give a variable back what it has now, whether that is its
+ * own definition or something set earlier in the user's session.
+ *
+ * getProperties() can't tell: it gives the definition also after the variable
+ * has been set to something else. getRawContent() gives what is in use, with
+ * a formula as a formula, but nothing for a variable that was set to a number.
+ * The layout has that one, and the number behind a text.
+ *
+ * @param {object} variable - The variable, from getVariableByName().
+ *
+ * @returns {Promise<() => Promise<unknown>>} Puts it back. Rejects if what the variable has now
+ *   could not be read.
+ */
+async function howToPutBack(variable) {
+    /**
+     * Ask the engine what the variable has now.
+     *
+     * @returns {Promise<[string, object]>} Its raw content and its layout.
+     */
+    const read = () => Promise.all([variable.getRawContent(), variable.getLayout()]);
+    try {
+        // The engine drops a call it is working on when something is set or
+        // selected meanwhile, so one more try
+        const [raw, layout] = await read().catch(read);
+        if (typeof raw !== 'string') throw new Error('the engine gave no raw content');
+        if (isFormula(raw)) return () => variable.setStringValue(raw);
+        const text = layout.qText ?? '';
+        return Number.isFinite(layout.qNum)
+            ? () => variable.setDualValue(text, layout.qNum)
+            : () => variable.setStringValue(text);
+    } catch (err) {
+        return () =>
+            Promise.reject(new Error('what it had before could not be read', { cause: err }));
+    }
+}
+
+/**
  * Set a variable to a text, or to what a formula gives now.
  *
  * @param {object} action - The action.
  * @param {string} action.variable - Name of the variable.
  * @param {string|number|boolean} action.value - Text to set, or a formula starting with '='.
- * @param {object} context - What the action runs in.
- * @param {object} context.app - The app.
- * @param {() => boolean} context.isWanted - Whether the action is still to have an effect.
+ * @param {ActionContext} context - What the action runs in.
  *
  * @returns {Promise<void>} Resolves once the variable is set. Rejects if it can't be.
  */
-async function setVariable({ variable, value }, { app, isWanted }) {
+async function setVariable({ variable, value }, { app, isWanted, note }) {
     if (typeof variable !== 'string' || variable.trim() === '') {
         throw new Error('it has no variable name');
     }
     const text = await resolveValue(value, app);
     if (!isWanted()) return;
     // enigma.js rejects with "Object not found" for a variable the app doesn't have
-    const handle = await app.getVariableByName(variable.trim());
+    const name = variable.trim();
+    const handle = await app.getVariableByName(name);
     if (!handle) throw new Error('the app has no variable with that name');
+    const putBack = await howToPutBack(handle);
     if (!isWanted()) return;
+    // Noted before the call, with no await in between: once the engine has
+    // been asked to set the variable, it may do so whatever happens here
+    note({ key: `variable ${name}`, name: `variable "${name}"`, putBack });
     await handle.setStringValue(text);
 }
+
+/**
+ * What an action runs in.
+ *
+ * @typedef {object} ActionContext
+ * @property {object} app - The app.
+ * @property {() => boolean} isWanted - Whether the action is still to have an effect.
+ * @property {(change: import('./undo-log').Change) => void} note - To be called right before the
+ *   action changes something in the app, with how to put that back.
+ */
 
 /**
  * What runs each type of action. A Map, because the type can come from an
  * imported file, and `constructor` is in every plain object.
  *
- * @type {Map<unknown, (action: object, context: {app: object, isWanted: () => boolean}) => Promise<void>>}
+ * @type {Map<unknown, (action: object, context: ActionContext) => Promise<void>>}
  */
 const runners = new Map([[SET_VARIABLE, setVariable]]);
 
@@ -237,12 +288,16 @@ const runners = new Map([[SET_VARIABLE, setVariable]]);
  * @param {object} context.app - The app.
  * @param {() => boolean} context.isWanted - Whether the step is still to be shown.
  * @param {string} context.label - Names the step in the log, such as `Tour "Demo", step 2`.
+ * @param {(change: import('./undo-log').Change) => void} context.note - Told about each change
+ *   right before it is made.
  *
  * @returns {Promise<boolean>} True if any action was carried out, so the sheet can have changed.
  */
-export async function runStepActions(step, { app, isWanted, label }) {
+export async function runStepActions(step, { app, isWanted, label, note }) {
     let changed = false;
-    for (const [index, action] of stepActions(step).entries()) {
+    const actions = stepActions(step);
+    if (actions.length > 0) await putBacksDone();
+    for (const [index, action] of actions.entries()) {
         if (!isWanted()) break;
         const name = `${label}, action ${index + 1}`;
         const run = runners.get(action?.type);
@@ -254,6 +309,7 @@ export async function runStepActions(step, { app, isWanted, label }) {
         let givenUp = false;
         const context = {
             app,
+            note,
             /**
              * Whether this action may still change something in the app.
              *

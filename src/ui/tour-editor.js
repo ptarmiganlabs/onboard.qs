@@ -18,6 +18,7 @@ import {
     targetsObject,
 } from '../tour/step-actions';
 import { prepareStepPreview } from '../tour/step-preview';
+import { createUndoLog } from '../tour/undo-log';
 import { listVariables } from '../tour/variable-list';
 import {
     SEEN_SCOPE_APP,
@@ -407,6 +408,8 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
 
                 let autoTimer = null;
                 let dismissed = false;
+                const label = `Preview of step ${selectedStepIndex + 1}`;
+                const undoLog = createUndoLog(label);
 
                 /**
                  * Dismiss preview when the Escape key is pressed.
@@ -431,7 +434,9 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 };
 
                 /**
-                 * Restore the editor overlay and clean up the preview.
+                 * Restore the editor overlay and clean up the preview. What
+                 * the step's actions changed is put back, whatever the tour's
+                 * "When the tour ends" says: a preview is only a look.
                  */
                 function restoreEditor() {
                     dismissed = true;
@@ -439,6 +444,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                     document.removeEventListener('keydown', dismissOnKey);
                     document.removeEventListener('click', dismissOnClick);
                     activePreviewCleanup = null;
+                    undoLog.putBack();
                     if (currentHighlight) {
                         destroyTour(currentHighlight);
                         currentHighlight = null;
@@ -491,7 +497,15 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                      * @returns {boolean} False once it was dismissed.
                      */
                     isWanted: () => !dismissed,
-                    label: `Preview of step ${selectedStepIndex + 1}`,
+                    label,
+                    /**
+                     * Note a change the step is about to make.
+                     *
+                     * @param {import('../tour/undo-log').Change} change - The change.
+                     */
+                    note: (change) => {
+                        undoLog.note(0, change);
+                    },
                 })
                     .catch((err) => logger.warn('Could not prepare the preview:', err))
                     .then(show);
@@ -1475,7 +1489,7 @@ function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
                     <button class="onboard-qs-btn onboard-qs-btn--secondary onboard-qs-editor__preview-step">
                         &#128065; Preview This Step
                     </button>
-                    <small class="onboard-qs-editor__hint onboard-qs-editor__preview-note"${stepActions(step).length > 0 ? '' : ' hidden'}>The preview runs the step's actions too. They change variables in this app, and closing the preview doesn't change them back.</small>
+                    <small class="onboard-qs-editor__hint onboard-qs-editor__preview-note"${stepActions(step).length > 0 ? '' : ' hidden'}>The preview runs the step's actions too. They change variables in this app, and closing the preview puts them back.</small>
                 </div>
                 <div class="onboard-qs-editor__section onboard-qs-editor__actions">
                     ${buildStepActionsHtml(step)}

@@ -19,11 +19,13 @@ import { waitForRedraw } from './wait-for-redraw';
  * @param {string} context.platformType - 'client-managed' or 'cloud'.
  * @param {() => boolean} context.isWanted - Whether the preview is still to be shown.
  * @param {string} context.label - Names the step in the log.
+ * @param {(change: import('./undo-log').Change) => void} context.note - Told about each change
+ *   right before it is made, so the caller can put it back when the preview closes.
  *
  * @returns {Promise<void>} Resolves when the step can be shown.
  */
-export async function prepareStepPreview(step, { app, platformType, isWanted, label }) {
-    const changed = await runStepActions(step, { app, isWanted, label });
+export async function prepareStepPreview(step, { app, platformType, isWanted, label, note }) {
+    const changed = await runStepActions(step, { app, isWanted, label, note });
     const objectId = targetsObject(step) ? step.targetObjectId : '';
     if (!changed || !isWanted() || !objectId || !waitsForRedraw(step)) return;
     await ensureTabVisible(objectId, platformType);

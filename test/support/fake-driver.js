@@ -11,6 +11,11 @@
  *   button reads doneBtnText on the last step, and Previous is disabled on
  *   the first. Previous shows only when showButtons, read at each step, has
  *   it; driver.js's default has it.
+ * - When the user closes the tour or moves past either end, onDestroyStarted
+ *   is called if there is one, and nothing else happens: it has to call
+ *   destroy(). Without it, the tour ends.
+ * - onDestroyed is left out for a tour that ends before the first step's
+ *   animation is done.
  *
  * Instead of drawing a popover, each step shown is pushed onto `shown`.
  */
@@ -30,10 +35,29 @@ let moveFailure = null;
  * End the running tour, as driver.js's destroy() does.
  */
 function destroy() {
-    const wasActive = state.active === true;
+    const animated = state.active === true && state.animating !== true;
     state = {};
     shown.push('destroyed');
-    if (wasActive && config.onDestroyed) config.onDestroyed();
+    if (animated && config.onDestroyed) config.onDestroyed();
+}
+
+/**
+ * End the tour the way the user does, or leave that to onDestroyStarted.
+ */
+function endForUser() {
+    if (config.onDestroyStarted) config.onDestroyStarted();
+    else destroy();
+}
+
+/**
+ * Close the running tour with the close button, Escape or a click outside.
+ *
+ * @param {object} [options] - Options.
+ * @param {boolean} [options.early] - Whether the first step is still being animated.
+ */
+export function closeByUser({ early = false } = {}) {
+    state.animating = early;
+    endForUser();
 }
 
 /**
@@ -44,7 +68,7 @@ function destroy() {
 function show(index) {
     const steps = config.steps || [];
     if (!steps[index]) {
-        destroy();
+        endForUser();
         return;
     }
     state.activeIndex = index;
