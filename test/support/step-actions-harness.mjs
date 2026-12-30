@@ -84,9 +84,13 @@ export async function loadTourRunner() {
  * what is in use, but nothing after setNumValue(), and only the layout has
  * the number of a value set as a text and a number.
  *
+ * As in the Sense client, a variable has one layout object. Asking for the
+ * layout again updates that object, also for whoever still holds it.
+ *
  * @returns {object} The app.
  */
 export function fakeApp() {
+    const layouts = {};
     const fake = {
         id: 'app1',
         calls: [],
@@ -129,11 +133,13 @@ export function fakeApp() {
                     const raw = fake.variables[name];
                     const text = raw.startsWith('=') ? (fake.formulas[raw.slice(1)] ?? '-') : raw;
                     const number = text === '' ? NaN : Number(text);
-                    return {
+                    const layout = (layouts[name] ??= {});
+                    delete layout.qText;
+                    return Object.assign(layout, {
                         ...(text === '' ? {} : { qText: text }),
                         qNum: Number.isNaN(number) ? 'NaN' : number,
                         ...(fake.duals[name] ? { qNum: fake.duals[name].num } : {}),
-                    };
+                    });
                 },
                 setStringValue: (text) => setTo(text),
                 setNumValue: (num) => setTo(String(num), { raw: '', num }),

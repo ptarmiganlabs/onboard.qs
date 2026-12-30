@@ -268,7 +268,7 @@ A step can change the app before it is shown. Its `actions` are a list, run in o
 - **A preview** has a log of its own, and always puts back when it closes.
 - **The next tour or preview** waits in `runStepActions()` until everything being put back is done, so it doesn't take the last tour's values for the user's own.
 
-How a variable is put back depends on what it held. `getProperties()` always gives the stored definition, not what the user has set since, so `howToPutBack()` reads two other things: `getRawContent()`, which gives a formula as written, and for anything else the layout, which gives its text and number. The layout of a formula would make the engine calculate it, within the action's 5 seconds.
+How a variable is put back depends on what it held. `getProperties()` always gives the stored definition, not what the user has set since, so `howToPutBack()` reads two other things: `getRawContent()`, which gives a formula as written, and for anything else the layout, which gives its text and number. The layout of a formula would make the engine calculate it, within the action's 5 seconds. The text and the number are copied at once: the Sense client keeps one layout object for a variable, and updates it the next time anyone asks for the layout.
 
 | The variable held | Put back with                   |
 | ----------------- | ------------------------------- |

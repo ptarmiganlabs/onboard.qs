@@ -225,9 +225,12 @@ async function howToPutBack(variable) {
         // selected meanwhile, so one more try
         const { raw, layout } = await read().catch(read);
         if (isFormula(raw)) return () => variable.setStringValue(raw);
+        // Taken out of the layout now: the Sense client has one layout object
+        // for a variable, and updates it the next time anyone asks for it
         const text = layout.qText ?? '';
-        return Number.isFinite(layout.qNum)
-            ? () => variable.setDualValue(text, layout.qNum)
+        const number = layout.qNum;
+        return Number.isFinite(number)
+            ? () => variable.setDualValue(text, number)
             : () => variable.setStringValue(text);
     } catch (err) {
         return () =>

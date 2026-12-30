@@ -235,6 +235,32 @@ test('what the user set earlier in the session is put back, not the definition',
     }
 });
 
+test('a number set by two steps is put back as the number it was, not only as its text', async () => {
+    const variable = await app.getVariableByName('vYear');
+    for (const [change, text, num] of [
+        [() => variable.setStringValue('2025'), '2025', 2025],
+        [() => variable.setNumValue(12), '12', 12],
+        [() => variable.setDualValue('Five', 5), 'Five', 5],
+    ]) {
+        await change();
+        await start([
+            step('One'),
+            step('Two', [set('vYear', '20')]),
+            step('Three', [set('vYear', '30'), set('vYear', '33')]),
+        ]);
+        await runner.clickNext();
+        await runner.clickNext();
+        await runner.clickPrevious();
+        assert.equal(app.variables.vYear, '20');
+        assert.equal(app.duals.vYear?.num, 20, 'the number on step 2');
+        await runner.clickNext();
+        runner.closeByUser();
+        await settle();
+        assert.equal(app.variables.vYear, text);
+        assert.equal(app.duals.vYear?.num, num, `the number of ${text}`);
+    }
+});
+
 test('a variable the user changed during the tour is put back only if the tour set it', async () => {
     await start([step('One', [set('vYear', '1')])]);
     app.variables.vYear = 'by the user';
