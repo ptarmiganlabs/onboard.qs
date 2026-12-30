@@ -19,6 +19,13 @@ import {
 } from '../tour/step-actions';
 import { prepareStepPreview } from '../tour/step-preview';
 import { createUndoLog } from '../tour/undo-log';
+import {
+    PUT_BACK,
+    WHEN_TOUR_ENDS_HELP,
+    WHEN_TOUR_ENDS_OPTIONS,
+    keepsChanges,
+    whenTourEndsApplies,
+} from '../tour/when-tour-ends';
 import { listVariables } from '../tour/variable-list';
 import {
     SEEN_SCOPE_APP,
@@ -252,6 +259,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                     showProgress: true,
                     allowKeyboard: true,
                     reevaluateEachStep: false,
+                    whenTourEnds: PUT_BACK,
                     overlayColor: 'rgba(0, 0, 0, 0.6)',
                     overlayOpacity: 60,
                     stagePadding: 8,
@@ -740,6 +748,13 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
             });
         }
 
+        const whenTourEndsSelect = overlay.querySelector('.onboard-qs-editor__tour-when-ends');
+        if (whenTourEndsSelect) {
+            whenTourEndsSelect.addEventListener('change', (e) => {
+                tour.whenTourEnds = e.target.value;
+            });
+        }
+
         // Overlay & stage settings
         const overlayColorInput = overlay.querySelector('.onboard-qs-editor__tour-overlay-color');
         if (overlayColorInput) {
@@ -1183,6 +1198,29 @@ function buildSeenScopeOptions(tour) {
 }
 
 /**
+ * Build the "When the tour ends" field for a tour, if any of its steps has
+ * actions. A tour saved without the setting, or with an unknown value, puts
+ * everything back, so that option is selected for it.
+ *
+ * @param {object} tour - Tour configuration.
+ * @returns {string} HTML, or an empty string if the setting doesn't apply.
+ */
+function buildWhenTourEndsField(tour) {
+    if (!whenTourEndsApplies(tour)) return '';
+    const options = WHEN_TOUR_ENDS_OPTIONS.map(
+        ({ value, label }) =>
+            `<option value="${escapeAttr(value)}"${(value !== PUT_BACK) === keepsChanges(tour) ? ' selected' : ''}>${escapeHtml(label)}</option>`
+    ).join('');
+    return `
+                    <label class="onboard-qs-editor__field">
+                        <span>When the tour ends ${infoIcon(WHEN_TOUR_ENDS_HELP)}</span>
+                        <select class="onboard-qs-editor__select onboard-qs-editor__tour-when-ends">
+                            ${options}
+                        </select>
+                    </label>`;
+}
+
+/**
  * Build the dialog-size dropdown options for a step.
  *
  * Selects the size the tour runner will render the step with, so a step
@@ -1536,6 +1574,7 @@ function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
                         <input type="checkbox" class="onboard-qs-editor__tour-reevaluate" ${tour.reevaluateEachStep === true ? 'checked' : ''} />
                         <span>Update expressions at each step ${infoIcon('Evaluate step titles, descriptions and show conditions, and the button and progress texts, again during the tour: when selections change while a step is shown, and each time the user moves to another step. Steps can then appear or disappear, which changes the step count. When off, they are evaluated once, when the tour starts.')}</span>
                     </label>
+                    ${buildWhenTourEndsField(tour)}
                 </div>
                 <div class="onboard-qs-editor__section">
                     <h4>Overlay &amp; Stage</h4>

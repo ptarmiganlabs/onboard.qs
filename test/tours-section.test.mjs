@@ -354,6 +354,22 @@ test('Remember "seen" for shows only when an auto-started tour is shown once, an
     assert.equal(seenScope.show({ autoStart: false, showOnce: true }), false);
 });
 
+test('When the tour ends shows only for a tour with step actions, and defaults to putting back (#364)', () => {
+    const whenTourEnds = find(section.toursSection(), 'whenTourEnds');
+    assert.equal(whenTourEnds.ref, 'whenTourEnds');
+    assert.equal(whenTourEnds.defaultValue, 'restore');
+    assert.deepEqual(
+        whenTourEnds.options.map((o) => o.value),
+        ['restore', 'keep']
+    );
+    const action = { type: 'setVariable', variable: 'vYear', value: '1' };
+    assert.equal(whenTourEnds.show({ steps: [{}, { actions: [action] }] }), true);
+    assert.equal(whenTourEnds.show({ steps: [{}, { actions: [] }] }), false);
+    assert.equal(whenTourEnds.show({ steps: [{ actions: 'not a list' }] }), false);
+    assert.equal(whenTourEnds.show({ steps: [] }), false);
+    assert.equal(whenTourEnds.show({}), false);
+});
+
 test('Step Actions shows what the step does, as plain text (#363)', () => {
     const summary = find(section.toursSection(), 'actionsSummary');
     assert.equal(summary.component, 'text');
