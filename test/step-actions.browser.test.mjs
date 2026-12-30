@@ -18,6 +18,7 @@ import * as esbuild from 'esbuild';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const src = (...parts) => JSON.stringify(path.join(root, 'src', ...parts));
+const DRIVER_CSS = path.join(root, 'node_modules', 'driver.js', 'dist', 'driver.css');
 
 let browser;
 let page;
@@ -487,6 +488,40 @@ test('Preview shows the step also when its actions fail, and stays immediate wit
     }, PREVIEW);
     assert.equal(shownAtOnce, true);
 });
+
+for (const waitForRedraw of [true, false]) {
+    test(`the preview opens the tab its chart is in, and stays (waitForRedraw ${waitForRedraw})`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        await openEditor([{ ...chartStep, actions: [set('vYear', '1')], waitForRedraw }]);
+        await page.evaluate(() => {
+            // The chart is on the page only once its tab was clicked
+            const chart = document.querySelector('.qv-object-chart1');
+            const tab = document.createElement('button');
+            tab.dataset.testid = 'container-tab-t1';
+            tab.addEventListener('click', () => document.body.append(chart));
+            chart.replaceWith(tab);
+            window.onboard.extensionState.tabContainerMap = {
+                chart1: { containerId: 'tabs', tabCId: 't1', tabLabel: 'Chart' },
+            };
+            // Long enough for the preview to listen for clicks before the tab is opened
+            const get = window.app.getVariableByName;
+            window.app.getVariableByName = async (name) => {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                return get(name);
+            };
+        });
+        await page.click(PREVIEW);
+        await page.waitForFunction(() => window.log.includes('drawn'));
+        await page.waitForSelector('.driver-popover', { timeout: 3000 });
+        assert.equal(await editorShows(), false);
+
+        // The user's own click still ends it. driver.js's CSS puts the popover above the overlay
+        await page.addStyleTag({ path: DRIVER_CSS });
+        await page.click('.driver-popover-title');
+        assert.equal(await editorShows(), true);
+        assert.equal(await page.$('.driver-popover'), null);
+    });
+}
 
 test('the time a preview stays on screen starts once its actions have run', async (t) => {
     if (unavailable) return t.skip(unavailable);

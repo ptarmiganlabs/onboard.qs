@@ -420,10 +420,14 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 };
 
                 /**
-                 * Dismiss preview on any mouse click.
+                 * Dismiss preview on any mouse click by the user. Opening the
+                 * tab that the step's object is in clicks it from code, which
+                 * also ends up here once the step has actions to run first.
+                 *
+                 * @param {MouseEvent} e - The click event.
                  */
-                const dismissOnClick = () => {
-                    restoreEditor();
+                const dismissOnClick = (e) => {
+                    if (e.isTrusted) restoreEditor();
                 };
 
                 /**

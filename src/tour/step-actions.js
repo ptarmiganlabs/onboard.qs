@@ -146,11 +146,30 @@ export function isSettableValue(value) {
 }
 
 /**
+ * The names in a formula that the app has no field or variable for.
+ *
+ * @param {string} formula - The formula, without its '='.
+ * @param {Array<{qFrom: number, qCount: number}>} [ranges] - Where they are, as qBadFieldNames
+ *   from checkExpression() gives it: counted in whole characters, so an emoji is one.
+ *
+ * @returns {string[]} Each name once, as it is written in the formula.
+ */
+function unknownNames(formula, ranges = []) {
+    const characters = [...formula];
+    return [
+        ...new Set(
+            ranges.map(({ qFrom, qCount }) => characters.slice(qFrom, qFrom + qCount).join(''))
+        ),
+    ];
+}
+
+/**
  * The text a variable is to be set to.
  *
  * The formula is checked first, because evaluate() gives a message as its
- * result for a formula that can't be parsed, and that would end up in the
- * variable.
+ * result for a formula that can't be parsed, and `-` or 0 for one with a
+ * misspelt field, and that would end up in the variable. The engine doesn't
+ * report a misspelt field in a formula with a `$(…)`, or in a set modifier.
  *
  * @param {unknown} value - The action's value.
  * @param {object} app - The app, with checkExpression() and evaluate().
@@ -165,6 +184,10 @@ async function resolveValue(value, app) {
     if (formula.trim() === '') throw new Error('its formula is empty');
     const check = await app.checkExpression(formula);
     if (check?.qErrorMsg) throw new Error(`its formula is not valid: ${check.qErrorMsg}`);
+    const unknown = unknownNames(formula, check?.qBadFieldNames);
+    if (unknown.length > 0) {
+        throw new Error(`the app has no field or variable named ${unknown.join(', ')}`);
+    }
     return String(await app.evaluate(formula));
 }
 

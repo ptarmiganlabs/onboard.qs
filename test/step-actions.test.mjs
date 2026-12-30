@@ -94,7 +94,8 @@ beforeEach(() => {
  *
  * `calls` holds what was asked of it and `sets` what was set, as `vName=text`.
  * `formulas` gives what evaluate() returns, and `invalid` the formulas that
- * can't be parsed. A test replaces a method to make it fail or never answer.
+ * can't be parsed. `unknown` gives, by formula, where it names a field the app
+ * doesn't have. A test replaces a method to make it fail or never answer.
  *
  * @returns {object} The app.
  */
@@ -106,11 +107,12 @@ function fakeApp() {
         variables: { vMeasure: 'Sales', vYear: '2025', vOther: '' },
         formulas: {},
         invalid: [],
+        unknown: {},
         checkExpression: async (formula) => {
             fake.calls.push(`check ${formula}`);
             return {
                 qErrorMsg: fake.invalid.includes(formula) ? 'Error in expression' : '',
-                qBadFieldNames: [],
+                qBadFieldNames: fake.unknown[formula] ?? [],
                 qDangerousFieldNames: [],
             };
         },
@@ -300,6 +302,35 @@ test('a formula that cannot be parsed is skipped, and never evaluated', async ()
     assert.match(runner.logger.warnings[0], /step 1, action 1.*not valid: Error in expression/);
     assert.match(runner.logger.warnings[1], /formula is empty/);
     assert.equal(runner.logger.warnings.length, 3);
+});
+
+test('a formula with a field the app does not have is skipped, and the log names the field', async () => {
+    // As a Qlik engine answers: no error message, and positions that count characters
+    app.unknown['Max(Yaer)'] = [{ qFrom: 4, qCount: 4 }];
+    app.unknown["'😀' & [My feild] & Yaer & Yaer"] = [
+        { qFrom: 6, qCount: 10 },
+        { qFrom: 19, qCount: 4 },
+        { qFrom: 26, qCount: 4 },
+    ];
+    await start([
+        step('One', [
+            set('vYear', '=Max(Yaer)'),
+            set('vMeasure', "='😀' & [My feild] & Yaer & Yaer"),
+            set('vOther', 'on'),
+        ]),
+    ]);
+    assert.deepEqual(app.sets, ['vOther=on']);
+    assert.equal(
+        app.calls.some((call) => call.startsWith('evaluate')),
+        false
+    );
+    assert.equal(last().title, 'One');
+    assert.equal(runner.logger.warnings.length, 2);
+    assert.match(
+        runner.logger.warnings[0],
+        /step 1, action 1.*the app has no field or variable named Yaer$/
+    );
+    assert.match(runner.logger.warnings[1], /named \[My feild\], Yaer$/);
 });
 
 test('a variable the app does not have is logged and skipped, and the tour goes on', async () => {

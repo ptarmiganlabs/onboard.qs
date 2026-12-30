@@ -328,7 +328,7 @@ How they run:
 - **In order, one at a time**, before the step's popover appears. A step hidden by its show condition runs none.
 - **Each time the user moves to the step.** **Previous** runs the actions of the step it goes back to. It doesn't undo those of the step being left, so give each step the actions it needs to look right on its own.
 - **Nothing is put back when the tour ends.** The variables keep the values the tour gave them.
-- **A failed action is skipped.** If the variable doesn't exist, or the formula isn't valid, the browser's console says so and the tour carries on. If the engine hasn't answered after 5 seconds, the rest of the step's actions are skipped as well.
+- **A failed action is skipped.** If the variable doesn't exist, or the formula isn't valid or uses a field the app doesn't have, the browser's console says so and the tour carries on. A misspelt field inside a set modifier, or in a formula with a `$(…)`, isn't noticed, and the variable gets whatever Qlik makes of the formula. If the engine hasn't answered after 5 seconds, the rest of the step's actions are skipped as well.
 - **A formula's result is set as text**, formatted as the app formats numbers: in an app with a decimal comma, `=1/2` can become `0,5`. Qlik's own button does the same. Where that matters, use `Num()` to choose the format.
 - **Preview This Step runs the actions too**, and closing the preview doesn't change the variables back.
 
