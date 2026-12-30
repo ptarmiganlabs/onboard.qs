@@ -211,11 +211,19 @@ sequenceDiagram
 
 Every end of a tour goes through the `destroy()` of its driver.js instance, which `createDriver()` replaces with one that also calls `runTour()`'s `onEnd()`, once. That puts back what the tour changed, marks the tour as seen and calls `onComplete`.
 
-- The user's ways of ending a tour (**Done**, the close button, Esc, a click on the dimmed area) reach `destroy()` through `onDestroyStarted`. Leaving the sheet does through `closeTourForSheet()`, and a step that driver.js fails to show through `abandonTour()`.
+- The user's ways of ending a tour (**Done**, the close button, Esc, a click on the dimmed area) reach `destroy()` through `onDestroyStarted`. Leaving the sheet does through `closeTourForSheet()`, and a step that driver.js fails to show through `abandonDriver()`.
 - driver.js's own `onDestroyed` isn't used: driver.js doesn't call it for a tour closed during the first step's animation, its first 0.4 seconds.
 - A tour that driver.js fails to show at all puts back what it changed, but doesn't count as seen, and `onComplete` isn't called.
-- A second `destroy()` does nothing. driver.js keeps one state for all its instances, so it would close whatever has been started since.
-- The tour editor's step preview uses `createDriver()` too: `highlightStep()` calls its `onClosed` when the highlight is closed. `closeTourForSheet()` closes a preview on the sheet too.
+- driver.js keeps one state for all its instances, so an instance's `destroy()` closes whatever is on screen. That's why a second `destroy()` does nothing, and why `createDriver()` first ends the instance before it, if that hasn't ended.
+- The tour editor's step preview uses `createDriver()` too: `highlightStep()` calls its `onClosed` when the highlight is closed, also when the step can't be shown.
+
+### Tours and step previews
+
+Only one of them is open at a time. The tour editor calls `openPreview()` at the click on **Preview This Step**, before the step's actions run, and what that returns when the preview closes. Meanwhile:
+
+- **No tour starts.** `somethingElseOpen()` is asked at the start of `runTour()` and right before the tour is shown, so a tour that was waiting for something when the preview opened isn't shown either. It puts back what its first step changed. A tour with **Auto-start** on isn't tried again on that visit to the sheet.
+- **What was there gives way.** `openPreview()` closes a tour on screen, which counts as closing it for **Show only once**, and gives up a start under way. Both put back what they changed before the preview's actions run, so those don't take the tour's values for the user's own.
+- **Leaving the sheet closes the preview,** through `closeTourForSheet()`, or when a tour is about to start on another sheet.
 
 ### Updating expressions at each step
 
@@ -289,7 +297,7 @@ How a variable is put back depends on what it held. `getProperties()` always giv
 
 **When something goes wrong.** An action that fails is logged and skipped, and so is one with an unknown type or a missing field. An action with no answer after `ACTION_TIMEOUT_MS` (5 seconds) is given up, with the rest of that step's actions, and the step is shown, with what the actions before it changed. Closing the tour, or leaving the sheet, stops the actions not yet run: whether the step is still wanted is checked before each engine call that changes something.
 
-**Starting.** While the first step's actions run, nothing is on screen, so `anotherTourRunning()` can't see the tour through driver.js. `startClaim` stands for it meanwhile, so no other tour starts on top. Only the start that made the claim releases it, whether it succeeds, fails or times out. `closeTourForSheet()` cancels it when its sheet is left, `endAutoStartVisit()` when the sheet goes into edit mode, and a claim whose sheet is no longer open blocks nothing. Each of them calls `giveUpStart()`, which also puts back what the start has changed.
+**Starting.** While the first step's actions run, nothing is on screen, so `somethingElseOpen()` can't see the tour through driver.js. `startClaim` stands for it meanwhile, so no other tour starts on top. Only the start that made the claim releases it, whether it succeeds, fails or times out. `closeTourForSheet()` cancels it when its sheet is left, `endAutoStartVisit()` when the sheet goes into edit mode, `openPreview()` when a step preview opens, and a claim whose sheet is no longer open blocks nothing. Each of them calls `giveUpStart()`, which also puts back what the start has changed.
 
 **The app.** The actions use `extensionState.app`, taken once when the tour starts. If it is missing, or isn't the app the tour belongs to, the tour runs without its actions and logs one warning.
 
@@ -327,7 +335,7 @@ sheet opens auto-starts the first time it becomes visible.
 A re-render or unmount cancels the auto-starts that haven't fired yet, so a burst of layout changes
 gives one start, 500ms after the last of them.
 
-`runTour()` doesn't start a tour while another one is running. driver.js runs one tour at a time,
+`runTour()` doesn't start a tour while another one is running, or while a [step preview](#tours-and-step-previews) is open. driver.js runs one tour at a time,
 and a second `drive()` would replace the running tour rather than add to it. `runTour()` checks on
 entry, and again just before `drive()` with no `await` in between, because waiting for the
 tab-container metadata can take a while on a large sheet. The second check also drops a tour whose
@@ -484,7 +492,7 @@ flowchart TD
 
 1. **Open** — Deep-clones `layout.tours` to avoid mutating live properties.
 2. **Edit** — User adds/removes tours and steps, configures each step's target object, title, description, popover position.
-3. **Preview** — "Preview This Step" hides the editor and calls `highlightStep()`, which creates a temporary driver.js highlight on the actual Qlik object. Auto-dismisses after 5 seconds, or at the user's first click or Escape; the click from code that opens the object's tab doesn't count. The editor comes back whenever the highlight is closed, also when driver.js closes it by itself. A highlight still waiting for its tab to open is then never shown. A step with actions runs them first, and the 5 seconds start once it is shown. Dismissing the preview meanwhile stops the actions not yet run. When the preview closes, what the actions changed is put back, and a note under the button says so.
+3. **Preview** — "Preview This Step" hides the editor and calls `highlightStep()`, which creates a temporary driver.js highlight on the actual Qlik object. Auto-dismisses after 5 seconds, or at the user's first click or Escape; the click from code that opens the object's tab doesn't count. The editor comes back whenever the highlight is closed, also when driver.js closes it by itself or fails to show the step. A highlight still waiting for its tab to open is then never shown. A step with actions runs them first, and the 5 seconds start once it is shown. Dismissing the preview meanwhile stops the actions not yet run. When the preview closes, what the actions changed is put back, and a note under the button says so.
 4. **Save** — Writes the modified tours back via `model.getProperties()` → mutate → `model.setProperties()`.
 5. **Cancel** — Closes the editor without saving. Cancel and Escape both ask for confirmation first if there are unsaved changes: tours that differ from when the editor opened, or an imported theme not yet saved. Confirming discards the changes.
 

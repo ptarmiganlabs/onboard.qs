@@ -172,34 +172,63 @@ test("a tour driver.js can't show doesn't count as seen", async (t) => {
     assert.equal(await page.evaluate(() => document.body.className), '');
 });
 
-for (const tourBefore of [true, false]) {
-    const before = tourBefore ? 'after a tour ran there' : 'where no tour has run';
-    test(`leaving a sheet ${before} closes the step preview on it, once (#409)`, async (t) => {
-        if (unavailable) return t.skip(unavailable);
-        await startTour([dialogStep]);
-        const closed = await page.evaluate(
-            async (step, tourBefore) => {
-                window.tour.destroy();
-                // A tour on another sheet leaves no trace of itself on this one
-                if (!tourBefore) window.location.hash = '/sheet/sheet3';
-                let closed = 0;
-                window.onboard.highlightStep(step, 'client-managed', undefined, undefined, () => {
-                    closed += 1;
-                });
-                const sheetId = tourBefore ? 'sheet1' : 'sheet3';
-                window.onboard.closeTourForSheet('sheet9');
-                const early = closed;
-                window.location.hash = '/sheet/sheet2';
-                window.onboard.closeTourForSheet(sheetId);
-                window.onboard.closeTourForSheet(sheetId);
-                return [early, closed];
-            },
-            dialogStep,
-            tourBefore
+test('a highlight whose text fails is closed, and the next tour still counts when it ends', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await startTour([dialogStep]);
+    const [error, closed] = await page.evaluate(async (step) => {
+        window.tour.destroy();
+        window.ended.length = 0;
+        let error = '';
+        let closed = 0;
+        const bad = { ...step, popoverDescription: 123 };
+        try {
+            window.onboard.highlightStep(bad, 'client-managed', undefined, undefined, () => {
+                closed += 1;
+            });
+        } catch (err) {
+            error = err.name;
+        }
+        window.tour = await window.onboard.runTour(
+            { tourId: 't1', tourName: 'Demo', steps: [step] },
+            { appId: 'app1', sheetId: 'sheet1', onComplete: () => window.ended.push('complete') }
         );
-        assert.deepEqual(closed, [0, 1]);
-        assert.equal(await page.$('.driver-popover'), null);
-        assert.equal(await page.evaluate(() => document.body.className), '');
-        assert.deepEqual(await page.evaluate(() => window.ended), ENDED_ONCE);
-    });
-}
+        return [error, closed];
+    }, dialogStep);
+    assert.equal(error, 'TypeError');
+    assert.equal(closed, 1);
+    assert.deepEqual(await page.evaluate(() => window.ended), []);
+    await page.evaluate(ENDINGS['leaving the sheet']);
+    assert.deepEqual(await page.evaluate(() => window.ended), ENDED_ONCE);
+    assert.equal(await page.$('.driver-popover'), null);
+});
+
+test('starting a tour closes a highlight that is still there, which then leaves the tour alone', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await startTour([dialogStep]);
+    const [closed, title] = await page.evaluate(async (step) => {
+        window.tour.destroy();
+        window.ended.length = 0;
+        let closed = 0;
+        const highlight = window.onboard.highlightStep(
+            { ...step, popoverTitle: 'Highlight' },
+            'client-managed',
+            undefined,
+            undefined,
+            () => {
+                closed += 1;
+            }
+        );
+        window.tour = await window.onboard.runTour(
+            { tourId: 't1', tourName: 'Demo', steps: [step] },
+            { appId: 'app1', sheetId: 'sheet1', onComplete: () => window.ended.push('complete') }
+        );
+        highlight.destroy();
+        return [closed, document.querySelector('.driver-popover-title')?.textContent];
+    }, dialogStep);
+    assert.equal(closed, 1);
+    assert.equal(title, 'Dialog');
+    assert.deepEqual(await page.evaluate(() => window.ended), []);
+    await page.evaluate(ENDINGS['the close button']);
+    assert.deepEqual(await page.evaluate(() => window.ended), ENDED_ONCE);
+    assert.equal(await page.$('.driver-popover'), null);
+});

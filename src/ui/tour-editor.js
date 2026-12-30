@@ -1,6 +1,6 @@
 import logger from '../util/logger';
 import { generateUUID } from '../util/uuid';
-import { highlightStep, destroyTour } from '../tour/tour-runner';
+import { destroyTour, highlightStep, openPreview } from '../tour/tour-runner';
 import { detectPlatformType, getPlatformAdapter } from '../platform/index';
 import { exportToursAndTheme, importFromFile, mergeTours } from '../tour/tour-io';
 import { createTabbedMarkdownEditor } from './markdown-toolbar';
@@ -459,6 +459,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                     window.removeEventListener('keydown', dismissOnKey, true);
                     window.removeEventListener('click', dismissOnClick, true);
                     activePreviewCleanup = null;
+                    previewClosed();
                     undoLog.putBack();
                     if (currentHighlight) {
                         destroyTour(currentHighlight);
@@ -468,6 +469,8 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 }
 
                 activePreviewCleanup = restoreEditor;
+                // From here on, no tour starts over it
+                const previewClosed = openPreview(restoreEditor);
 
                 // On the window, in the capture phase, before anything can stop
                 // them: driver.js does so with clicks on its popover and dimmed

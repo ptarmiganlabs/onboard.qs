@@ -37,7 +37,7 @@ before(async () => {
         stdin: {
             contents: [
                 `export { openTourEditor } from ${src('ui', 'tour-editor.js')};`,
-                `export { runTour } from ${src('tour', 'tour-runner.js')};`,
+                `export { runTour, closeTourForSheet } from ${src('tour', 'tour-runner.js')};`,
                 `export { extensionState } from ${src('util', 'extension-state.js')};`,
             ].join('\n'),
             resolveDir: root,
@@ -733,6 +733,273 @@ test('a preview dismissed while its tab opens is not shown over the editor (#409
     assert.equal(await page.$('.driver-popover'), null);
     assert.equal(await page.evaluate(() => document.body.className), '');
     assert.equal(await editorShows(), true);
+});
+
+/**
+ * Open the editor on one step, on the sheet `sheet1`, with what it takes to
+ * start a tour there too: `window.startOther(steps)` starts one, and gives
+ * whether it was shown. `window.ended` lists what the end of a tour did, as
+ * in tour-end.browser.test.mjs.
+ *
+ * @param {object} step - The step to preview.
+ * @returns {Promise<void>} Resolves once the editor is open.
+ */
+async function openEditorNextToTours(step) {
+    await openEditor([step]);
+    await page.addStyleTag({ path: DRIVER_CSS });
+    await page.evaluate(() => {
+        window.location.hash = '/sheet/sheet1';
+        window.ended = [];
+        Object.defineProperty(window, 'localStorage', {
+            value: { setItem: (key) => window.ended.push(`seen ${key}`) },
+        });
+        window.app.id = 'app1';
+        window.onboard.extensionState.app = window.app;
+        window.startOther = async (steps, sheetId = 'sheet1') =>
+            Boolean(
+                await window.onboard.runTour(
+                    { tourId: 't2', tourName: 'Other', steps },
+                    {
+                        platformType: 'client-managed',
+                        appId: 'app1',
+                        sheetId,
+                        onComplete: () => window.ended.push('complete'),
+                    }
+                )
+            );
+    });
+}
+
+/** What the end of that other tour does, once each. */
+const OTHER_ENDED = ['seen onboard-qs:app1:sheet1:t2:v1', 'complete'];
+
+/** Steps of that other tour. They change the variable that the previews change, and one more. */
+const otherSteps = [
+    {
+        ...dialogStep,
+        popoverTitle: 'Other',
+        actions: [set('vYear', '1'), set('vMeasure', 'Margin')],
+    },
+];
+
+/** A step to preview that changes a variable. */
+const previewed = { ...dialogStep, popoverTitle: 'Previewed', actions: [set('vYear', '2')] };
+
+/** What the variables hold during that preview. */
+const PREVIEWED = { ...BEFORE, vYear: '2' };
+
+/**
+ * The title of the popover on screen.
+ *
+ * @returns {Promise<string|undefined>} The title, or undefined when there is no popover.
+ */
+const titleShown = () =>
+    page.evaluate(() => document.querySelector('.driver-popover-title')?.textContent);
+
+/**
+ * Start the other tour, check that it runs, and end it by leaving the sheet.
+ *
+ * @returns {Promise<void>} Resolves once the end did everything it should.
+ */
+async function otherTourRunsAndEnds() {
+    assert.equal(await page.evaluate((steps) => window.startOther(steps), otherSteps), true);
+    assert.equal(await titleShown(), 'Other');
+    assert.deepEqual(await variables(), { vMeasure: 'Margin', vYear: '1' });
+    await page.evaluate(() => {
+        window.location.hash = '/sheet/sheet2';
+        window.onboard.closeTourForSheet('sheet1');
+    });
+    assert.deepEqual(await page.evaluate(() => window.ended), OTHER_ENDED);
+    assert.deepEqual(await variables(), BEFORE);
+    assert.equal(await titleShown(), undefined);
+    assert.equal(await page.evaluate(() => document.body.className), '');
+}
+
+/**
+ * Check that the preview is on screen and closes as it should, and that the
+ * other tour did nothing meanwhile.
+ *
+ * @returns {Promise<void>} Resolves once it was closed.
+ */
+async function onlyPreviewShows() {
+    assert.equal(await titleShown(), 'Previewed');
+    assert.equal(await editorShows(), false);
+    assert.deepEqual(await variables(), PREVIEWED);
+    await pressEscape();
+    assert.equal(await editorShows(), true);
+    assert.equal(await titleShown(), undefined);
+    assert.deepEqual(await variables(), BEFORE);
+    assert.deepEqual(await page.evaluate(() => window.ended), []);
+}
+
+for (const tourBefore of [true, false]) {
+    const where = tourBefore ? 'after a tour ran there' : 'where no tour has run';
+    test(`a tour does not start while a preview is open, ${where}, but does later`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        await openEditorNextToTours(previewed);
+        if (tourBefore) {
+            await otherTourRunsAndEnds();
+            await page.evaluate(() => {
+                window.location.hash = '/sheet/sheet1';
+                window.ended.length = 0;
+            });
+        }
+        await page.click(PREVIEW);
+        await page.waitForSelector('.driver-popover');
+        for (const steps of [otherSteps, [dialogStep]]) {
+            assert.equal(await page.evaluate((s) => window.startOther(s), steps), false);
+        }
+        await onlyPreviewShows();
+        await otherTourRunsAndEnds();
+    });
+}
+
+/** What a tour can be waiting for when a preview opens, before it is on screen. */
+const WAITS = {
+    'its first step runs its actions': async () => {
+        await page.evaluate(
+            (steps) => {
+                window.other = window.startOther(steps);
+            },
+            // The chart takes 250 ms to draw
+            [{ ...chartStep, actions: otherSteps[0].actions, waitForRedraw: true }]
+        );
+        await page.waitForFunction(() => window.variables.vMeasure === 'Margin');
+    },
+    'the tab containers are being read': () =>
+        page.evaluate((steps) => {
+            window.onboard.extensionState.tabContainerMapReady = new Promise((resolve) => {
+                window.tabsRead = resolve;
+            });
+            window.other = window.startOther(steps);
+        }, otherSteps),
+};
+
+for (const [name, startWaiting] of Object.entries(WAITS)) {
+    test(`a tour is not shown over a preview opened while ${name}`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        await openEditorNextToTours(previewed);
+        await startWaiting();
+        await page.click(PREVIEW);
+        await page.waitForSelector('.driver-popover');
+        assert.equal(
+            await page.evaluate(() => {
+                window.tabsRead?.();
+                return window.other;
+            }),
+            false
+        );
+        await onlyPreviewShows();
+        await otherTourRunsAndEnds();
+    });
+}
+
+test('a preview opened over a running tour ends that tour first', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditorNextToTours(previewed);
+    assert.equal(await page.evaluate((steps) => window.startOther(steps), otherSteps), true);
+    // The dimmed area is over the editor, but the keyboard can still get there
+    await page.$eval(PREVIEW, (button) => button.click());
+    await page.waitForFunction(
+        () => document.querySelector('.driver-popover-title')?.textContent === 'Previewed'
+    );
+    assert.deepEqual(await page.evaluate(() => window.ended), OTHER_ENDED);
+    assert.deepEqual(await variables(), PREVIEWED);
+    await pressEscape();
+    assert.equal(await editorShows(), true);
+    assert.deepEqual(await variables(), BEFORE);
+    assert.deepEqual(await page.evaluate(() => window.ended), OTHER_ENDED);
+});
+
+test('a preview that driver.js fails to show leaves nothing behind for the next tour', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditorNextToTours({ ...previewed, ...chartStep });
+    // It throws after it has put the popover and its classes on the page
+    await page.evaluate(() => {
+        document.querySelector('.qv-object-chart1').setAttribute = () => {
+            throw new Error('no place for it');
+        };
+    });
+    await page.click(PREVIEW);
+    await page.waitForFunction(() => window.log.includes('vYear=2'));
+    await page.waitForFunction(
+        () => document.getElementById('onboard-qs-editor-overlay').style.display !== 'none'
+    );
+    assert.deepEqual(await variables(), BEFORE);
+    assert.equal(await titleShown(), undefined);
+    assert.equal(await page.$('.driver-overlay'), null);
+    assert.equal(await page.evaluate(() => document.body.className), '');
+    await otherTourRunsAndEnds();
+});
+
+for (const tourBefore of [true, false]) {
+    const where = tourBefore ? 'after a tour ran there' : 'where no tour has run';
+    test(`leaving a sheet ${where} closes the step preview on it (#409)`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        await openEditorNextToTours(previewed);
+        if (tourBefore) {
+            await otherTourRunsAndEnds();
+            await page.evaluate(() => {
+                window.location.hash = '/sheet/sheet1';
+                window.ended.length = 0;
+            });
+        }
+        await page.click(PREVIEW);
+        await page.waitForSelector('.driver-popover');
+        await page.evaluate(() => window.onboard.closeTourForSheet('sheet9'));
+        assert.equal(await titleShown(), 'Previewed');
+        await page.evaluate(() => {
+            window.location.hash = '/sheet/sheet2';
+            window.onboard.closeTourForSheet('sheet1');
+            window.onboard.closeTourForSheet('sheet1');
+        });
+        assert.equal(await editorShows(), true);
+        assert.equal(await titleShown(), undefined);
+        assert.deepEqual(await variables(), BEFORE);
+        assert.deepEqual(await page.evaluate(() => window.ended), []);
+        assert.equal(await page.evaluate(() => document.body.className), '');
+    });
+}
+
+test('leaving the sheet closes a preview that is still running its actions', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditorNextToTours({
+        ...chartStep,
+        actions: [set('vYear', '2'), set('vMeasure', 'Margin')],
+        waitForRedraw: true,
+    });
+    await page.click(PREVIEW);
+    await page.waitForFunction(() => window.variables.vMeasure === 'Margin');
+    await page.evaluate(() => {
+        window.location.hash = '/sheet/sheet2';
+        window.onboard.closeTourForSheet('sheet1');
+    });
+    assert.equal(await editorShows(), true);
+    assert.deepEqual(await variables(), BEFORE);
+    // The chart is drawn 250 ms after it changed, and still for 250 ms after that
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    assert.equal(await titleShown(), undefined);
+});
+
+test('a preview on a sheet that was left does not stop a tour on the next one', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditorNextToTours(previewed);
+    await page.click(PREVIEW);
+    await page.waitForSelector('.driver-popover');
+    const started = await page.evaluate((steps) => {
+        window.location.hash = '/sheet/sheet2';
+        return window.startOther(steps, 'sheet2');
+    }, otherSteps);
+    assert.equal(started, true);
+    assert.equal(await editorShows(), true);
+    assert.equal(await titleShown(), 'Other');
+    assert.deepEqual(await variables(), { vMeasure: 'Margin', vYear: '1' });
+    await clickButton('close');
+    assert.deepEqual(await variables(), BEFORE);
+    assert.deepEqual(await page.evaluate(() => window.ended), [
+        'seen onboard-qs:app1:sheet2:t2:v1',
+        'complete',
+    ]);
 });
 
 test('a preview puts back what it changed also for a tour that keeps its changes (#364)', async (t) => {
