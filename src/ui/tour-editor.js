@@ -1289,7 +1289,7 @@ function buildStepActionsHtml(step) {
     const actions = stepActions(step);
     const rows = actions.map((action, i) => buildActionRow(action, i, actions.length)).join('');
     return `
-        <h4>Step actions ${infoIcon('What the tour does before it shows this step, in this order. It happens each time the user moves to the step, with Next or Previous. A value starting with = is a formula, evaluated at that moment.')}</h4>
+        <h4>Step actions ${infoIcon('What the tour does before it shows this step, in this order. It happens each time the user moves forward to the step. Previous undoes it. A value starting with = is a formula, evaluated at that moment.')}</h4>
         ${rows || '<div class="onboard-qs-editor__hint onboard-qs-editor__actions-empty">No actions. A step can set variables before it is shown, for example to switch the measure in a chart.</div>'}
         <button class="onboard-qs-btn onboard-qs-btn--small onboard-qs-editor__action-add">+ Add action</button>
         ${
