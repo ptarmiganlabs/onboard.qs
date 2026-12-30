@@ -34,10 +34,38 @@ after(removeScriptFolders);
  * Run zip-extension.mjs in a new temporary folder that holds the given files.
  *
  * @param {object} files - Each file's content, by its path in the folder.
+ * @param {string[]} [nodeArgs] - Arguments for Node itself.
  *
  * @returns {Promise<{folder: string, status: number|null, output: string}>} See runScriptIn.
  */
-const runZip = (files) => runScriptIn(zipScript, files);
+const runZip = (files, nodeArgs) => runScriptIn(zipScript, files, nodeArgs);
+
+/**
+ * Preloaded into the script, makes opening the zip slow, as on a busy machine. Node opens a file on
+ * a worker thread, and an open under way is carried out even when the process is exiting, so the
+ * exit waits for it here too.
+ */
+const SLOW_OPEN = `
+    const fs = require('node:fs');
+    const { open } = fs;
+    const { exit } = process;
+    let opening = false;
+    let exitCode;
+    fs.open = (file, ...args) => {
+        if (!String(file).endsWith('.zip')) return open(file, ...args);
+        const done = args.pop();
+        opening = true;
+        setTimeout(() => open(file, ...args, (...result) => {
+            opening = false;
+            done(...result);
+            if (exitCode !== undefined) exit(exitCode);
+        }), 100);
+    };
+    process.exit = (code) => {
+        if (opening) exitCode = code;
+        else exit(code);
+    };
+`;
 
 /**
  * Whether a file exists.
@@ -123,6 +151,23 @@ test('fails when README.md is missing, and leaves no truncated zip', async () =>
     assert.equal(status, 1);
     assert.match(output, /Zip: FAILED — .*README\.md/);
     assert.equal(await exists(path.join(folder, 'onboard-qs.zip')), false);
+});
+
+test('leaves no empty zip when it fails before the zip is open', async () => {
+    const slowOpen = { 'slow-open.cjs': SLOW_OPEN };
+    const nodeArgs = ['--require', './slow-open.cjs'];
+    const failed = await runZip({ 'package.json': PACKAGE, ...EXTENSION, ...slowOpen }, nodeArgs);
+    assert.equal(failed.status, 1);
+    assert.match(failed.output, /Zip: FAILED — .*README\.md/);
+    assert.doesNotMatch(failed.output, /Successfully created/);
+    assert.equal(await exists(path.join(failed.folder, 'onboard-qs.zip')), false);
+
+    const made = await runZip(
+        { 'package.json': PACKAGE, 'README.md': '# Onboard.qs', ...EXTENSION, ...slowOpen },
+        nodeArgs
+    );
+    assert.equal(made.status, 0, made.output);
+    assert.equal(entryNames(await readFile(path.join(made.folder, 'onboard-qs.zip'))).length, 4);
 });
 
 test('fails when package.json cannot be read', async () => {

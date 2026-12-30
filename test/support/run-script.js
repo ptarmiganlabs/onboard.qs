@@ -17,19 +17,20 @@ const folders = [];
  *
  * @param {string} script - Absolute path of the script to run.
  * @param {object} files - Each file's content, by its path in the folder.
+ * @param {string[]} [nodeArgs] - Arguments for Node itself, before the script.
  *
  * @returns {Promise<{folder: string, status: number|null, output: string}>} The folder, the exit
  *     code (null when the script was killed after the timeout) and what the script printed, stdout
  *     and stderr together.
  */
-export async function runScriptIn(script, files) {
+export async function runScriptIn(script, files, nodeArgs = []) {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'onboard-qs-script-'));
     folders.push(folder);
     for (const [file, content] of Object.entries(files)) {
         await mkdir(path.dirname(path.join(folder, file)), { recursive: true });
         await writeFile(path.join(folder, file), content);
     }
-    const run = spawnSync(process.execPath, [script], {
+    const run = spawnSync(process.execPath, [...nodeArgs, script], {
         cwd: folder,
         encoding: 'utf8',
         timeout: TIMEOUT_MS,
