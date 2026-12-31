@@ -278,6 +278,26 @@ test('variables that another tab creates at the same moment are used', async () 
     assert.deepEqual(runner.logger.warnings, []);
 });
 
+test("a variable of ours that comes while its name is being checked is not taken for the app's", async () => {
+    const { checkExpression, createSessionVariable } = app;
+    const createInOtherTab = (qName, qDefinition) =>
+        createSessionVariable({ qInfo: { qId: `onboard-qs-${qName}` }, qName, qDefinition });
+    await createInOtherTab('vOnboardState', ['0', '0', '', ''].join('\u001f'));
+    // It has been looked up by then, and wasn't there
+    app.checkExpression = async (expression) => {
+        const [, name] = expression.match(/^\[([^\]]+)\]$/) ?? [];
+        if (name) await createInOtherTab(name, '=SubField(vOnboardState, Chr(31), 1)');
+        return checkExpression(expression);
+    };
+    render();
+    await start([step('One')]);
+    assert.deepEqual(runner.logger.warnings, []);
+    assert.deepEqual(log, [
+        ...DEFAULT_NAMES.map((name) => `create ${name}`),
+        'vOnboardState=1|1|t1|Demo',
+    ]);
+});
+
 test('a call the engine drops while something is set is made once more', async () => {
     const { checkExpression } = app;
     let dropped = 0;

@@ -322,9 +322,13 @@ async function getVariables(app, prefix) {
     const existing = new Map();
     if (!(await areFree(app, names))) {
         for (const name of names) {
-            const own = await findOwn(app, name);
+            let own = await findOwn(app, name);
+            if (!own && !(await areFree(app, [name]))) {
+                // Another tab can have created it between these two calls
+                own = await findOwn(app, name);
+                if (!own) throw new NameTakenError(name);
+            }
             if (own) existing.set(name, own);
-            else if (!(await areFree(app, [name]))) throw new NameTakenError(name);
         }
     }
     const [stateVariable] = await Promise.all(
