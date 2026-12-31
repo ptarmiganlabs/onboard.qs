@@ -13,11 +13,13 @@ import {
     ACTION_TYPE_OPTIONS,
     SET_VARIABLE,
     WAIT_FOR_REDRAW_BY_DEFAULT,
+    isFormula,
     isSettableValue,
     stepActions,
     targetsObject,
 } from '../tour/step-actions';
 import { prepareStepPreview } from '../tour/step-preview';
+import { openTourState, publishesTourState } from '../tour/tour-state';
 import { createUndoLog } from '../tour/undo-log';
 import {
     PUT_BACK,
@@ -143,6 +145,9 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
     }
 
     const platformType = detectPlatformType();
+    const objectId = layout.qInfo?.qId;
+    // Any step's own state can then change the sheet (#365)
+    const publishes = publishesTourState(app, objectId, layout.tourState);
 
     // Create the overlay element and append immediately so the duplicate-open
     // guard works even while we await getProperties() below.
@@ -189,7 +194,8 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
         selectedTourIndex,
         selectedStepIndex,
         readOnly,
-        formulasRead
+        formulasRead,
+        publishes
     );
 
     /**
@@ -224,7 +230,8 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 tours,
                 sheetObjects,
                 selectedTourIndex,
-                selectedStepIndex
+                selectedStepIndex,
+                publishes
             );
             attachInnerListeners();
             lockIfReadOnly();
@@ -418,6 +425,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 let dismissed = false;
                 const label = `Preview of step ${selectedStepIndex + 1}`;
                 const undoLog = createUndoLog(label);
+                const tourState = openTourState(app, objectId, layout.tourState);
 
                 /**
                  * Dismiss preview when the Escape key is pressed. The focus
@@ -461,6 +469,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                     activePreviewCleanup = null;
                     previewClosed();
                     undoLog.putBack();
+                    tourState?.end();
                     if (currentHighlight) {
                         destroyTour(currentHighlight);
                         currentHighlight = null;
@@ -490,7 +499,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                             step,
                             platformType,
                             undefined,
-                            layout?.qInfo?.qId,
+                            objectId,
                             restoreEditor
                         );
                         // Auto-dismiss after 5 seconds
@@ -501,13 +510,21 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                     }
                 };
 
-                if (stepActions(step).length === 0) {
+                if (stepActions(step).length === 0 && !tourState) {
                     show();
                     return;
                 }
+                const tour = tours[selectedTourIndex];
                 prepareStepPreview(step, {
                     app,
                     platformType,
+                    tourState,
+                    position: {
+                        index: selectedStepIndex + 1,
+                        count: tour.steps.length,
+                        id: tour.tourId,
+                        name: currentTourName(tour, layout.tours),
+                    },
                     /**
                      * Whether the user is still waiting for the preview.
                      *
@@ -645,7 +662,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
             });
         }
 
-        bindStepActions(overlay, step);
+        bindStepActions(overlay, step, publishes);
         if (!readOnly) suggestVariables();
     }
 
@@ -1012,6 +1029,7 @@ export async function saveToModel(model, layout, tours, readOnly = false) {
  * @param {boolean} [readOnly] - Whether the tours are a linked copy's, shown without Save or Import.
  * @param {boolean} [formulasRead] - For a linked copy, whether its formulas could be read. If
  *   not, the notice says so and Export is left out.
+ * @param {boolean} [publishes] - Whether the object's tours publish their state (#365).
  * @returns {string} HTML string for the editor.
  */
 function buildEditorHTML(
@@ -1020,7 +1038,8 @@ function buildEditorHTML(
     selectedTourIndex,
     selectedStepIndex,
     readOnly,
-    formulasRead = true
+    formulasRead = true,
+    publishes = false
 ) {
     return `
         <div class="onboard-qs-editor">
@@ -1050,7 +1069,7 @@ function buildEditorHTML(
                       }</div>`
                     : ''
             }
-            ${buildEditorInnerHTML(tours, sheetObjects, selectedTourIndex, selectedStepIndex)}
+            ${buildEditorInnerHTML(tours, sheetObjects, selectedTourIndex, selectedStepIndex, publishes)}
         </div>
     `;
 }
@@ -1062,9 +1081,16 @@ function buildEditorHTML(
  * @param {Array<{id: string, title: string, type: string}>} sheetObjects - Available sheet objects.
  * @param {number} selectedTourIndex - Index of the currently selected tour.
  * @param {number} selectedStepIndex - Index of the currently selected step.
+ * @param {boolean} publishes - Whether the object's tours publish their state.
  * @returns {string} HTML string for the inner panels.
  */
-function buildEditorInnerHTML(tours, sheetObjects, selectedTourIndex, selectedStepIndex) {
+function buildEditorInnerHTML(
+    tours,
+    sheetObjects,
+    selectedTourIndex,
+    selectedStepIndex,
+    publishes
+) {
     const selectedTour = selectedTourIndex >= 0 ? tours[selectedTourIndex] : null;
     const selectedStep =
         selectedTour && selectedStepIndex >= 0 ? selectedTour.steps[selectedStepIndex] : null;
@@ -1073,7 +1099,7 @@ function buildEditorInnerHTML(tours, sheetObjects, selectedTourIndex, selectedSt
         <div class="onboard-qs-editor__body">
             ${buildTourListPanel(tours, selectedTourIndex)}
             ${buildStepListPanel(selectedTour, selectedTourIndex, selectedStepIndex, sheetObjects)}
-            ${buildDetailPanel(selectedTour, selectedStep, selectedStepIndex, sheetObjects)}
+            ${buildDetailPanel(selectedTour, selectedStep, selectedStepIndex, sheetObjects, publishes)}
         </div>
     `;
 }
@@ -1230,6 +1256,20 @@ function buildWhenTourEndsField(tour) {
 }
 
 /**
+ * The name of a tour as it reads on the sheet. The editor shows a name that
+ * is a formula as text; what that gave is in the layout the editor was opened
+ * with.
+ *
+ * @param {object} tour - The tour as it is in the editor.
+ * @param {Array<object>} [layoutTours] - The tours in the layout.
+ * @returns {string} The name, or an empty string for a formula not evaluated yet.
+ */
+function currentTourName(tour, layoutTours = []) {
+    if (!isFormula(tour.tourName)) return tour.tourName;
+    return layoutTours.find((t) => t.tourId === tour.tourId)?.tourName ?? '';
+}
+
+/**
  * Build the dialog-size dropdown options for a step.
  *
  * Selects the size the tour runner will render the step with, so a step
@@ -1292,9 +1332,10 @@ function buildActionRow(action, index, count) {
  * Build the content of the Step actions section.
  *
  * @param {object} step - The step being edited.
+ * @param {boolean} publishes - Whether the object's tours publish their state.
  * @returns {string} HTML string for the section's content.
  */
-function buildStepActionsHtml(step) {
+function buildStepActionsHtml(step, publishes) {
     const actions = stepActions(step);
     const rows = actions.map((action, i) => buildActionRow(action, i, actions.length)).join('');
     return `
@@ -1302,7 +1343,7 @@ function buildStepActionsHtml(step) {
         ${rows || '<div class="onboard-qs-editor__hint onboard-qs-editor__actions-empty">No actions. A step can set variables before it is shown, for example to switch the measure in a chart.</div>'}
         <button class="onboard-qs-btn onboard-qs-btn--small onboard-qs-editor__action-add">+ Add action</button>
         ${
-            actions.length > 0 && targetsObject(step)
+            (actions.length > 0 || publishes) && targetsObject(step)
                 ? `<label class="onboard-qs-editor__field onboard-qs-editor__field--inline onboard-qs-editor__actions-wait">
                     <input type="checkbox" class="onboard-qs-editor__step-wait-redraw" ${step.waitForRedraw === true ? 'checked' : ''} />
                     <span>Wait for the target object to redraw before showing the popover ${infoIcon('Shows the popover once the target object has been calculated and drawn with the new values. After 5 seconds it is shown anyway.')}</span>
@@ -1319,10 +1360,13 @@ function buildStepActionsHtml(step) {
  *
  * @param {HTMLElement} overlay - The editor overlay element.
  * @param {object} step - The step being edited.
+ * @param {boolean} publishes - Whether the object's tours publish their state.
  */
-function bindStepActions(overlay, step) {
+function bindStepActions(overlay, step, publishes) {
     const section = overlay.querySelector('.onboard-qs-editor__actions');
     if (!section) return;
+    // Whether adding an action turned "Wait for the target object" on
+    let turnedOnHere = false;
 
     /**
      * Find the row a control belongs to.
@@ -1342,7 +1386,7 @@ function bindStepActions(overlay, step) {
      * @param {string[]} controls - Selectors of the controls to focus. The first enabled one gets it.
      */
     const refresh = (index, controls) => {
-        section.innerHTML = buildStepActionsHtml(step);
+        section.innerHTML = buildStepActionsHtml(step, publishes);
         const note = overlay.querySelector('.onboard-qs-editor__preview-note');
         if (note) note.hidden = stepActions(step).length === 0;
         const row = section.querySelector(`[data-action-index="${index}"]`);
@@ -1362,6 +1406,7 @@ function bindStepActions(overlay, step) {
 
     section.addEventListener('change', (e) => {
         if (e.target.matches('.onboard-qs-editor__step-wait-redraw')) {
+            turnedOnHere = false;
             if (e.target.checked) step.waitForRedraw = true;
             else delete step.waitForRedraw;
         } else if (e.target.matches('.onboard-qs-editor__action-type')) {
@@ -1378,6 +1423,7 @@ function bindStepActions(overlay, step) {
         if (button.matches('.onboard-qs-editor__action-add')) {
             step.actions = [...actions, { type: SET_VARIABLE, variable: '', value: '' }];
             if (actions.length === 0 && targetsObject(step) && WAIT_FOR_REDRAW_BY_DEFAULT) {
+                turnedOnHere ||= step.waitForRedraw !== true;
                 step.waitForRedraw = true;
             }
             refresh(actions.length, ['.onboard-qs-editor__action-variable']);
@@ -1386,7 +1432,8 @@ function bindStepActions(overlay, step) {
             if (actions.length === 0) {
                 // As the step was before it had any
                 delete step.actions;
-                delete step.waitForRedraw;
+                if (turnedOnHere || !publishes) delete step.waitForRedraw;
+                turnedOnHere = false;
             }
             refresh(Math.min(index, actions.length - 1), ['.onboard-qs-editor__action-delete']);
         } else if (
@@ -1410,9 +1457,10 @@ function bindStepActions(overlay, step) {
  * @param {object|null} step - The selected step object or null.
  * @param {number} stepIndex - Index of the selected step.
  * @param {Array<{id: string, title: string, type: string}>} sheetObjects - Available sheet objects.
+ * @param {boolean} publishes - Whether the object's tours publish their state.
  * @returns {string} HTML string for the detail panel.
  */
-function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
+function buildDetailPanel(tour, step, stepIndex, sheetObjects, publishes) {
     // An empty text shows the one a running tour falls back to (#382)
     const texts = defaultTexts();
     if (!tour) {
@@ -1539,7 +1587,7 @@ function buildDetailPanel(tour, step, stepIndex, sheetObjects) {
                     <small class="onboard-qs-editor__hint onboard-qs-editor__preview-note"${stepActions(step).length > 0 ? '' : ' hidden'}>The preview runs the step's actions too. They change variables in this app, and closing the preview puts them back.</small>
                 </div>
                 <div class="onboard-qs-editor__section onboard-qs-editor__actions">
-                    ${buildStepActionsHtml(step)}
+                    ${buildStepActionsHtml(step, publishes)}
                 </div>
         `;
     } else {

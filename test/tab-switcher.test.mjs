@@ -1,10 +1,11 @@
 /**
  * Tests for src/util/tab-switcher.js: looking up which tab each object on a
- * sheet is in.
+ * sheet is in, and opening the tab of a step's target, also when the tab
+ * itself shows up only now (#365).
  *
  * Run with `npm test`.
  */
-import { test, before, beforeEach } from 'node:test';
+import { test, before, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
@@ -50,9 +51,20 @@ before(async () => {
     tabs = await import(pathToFileURL(outfile).href);
 });
 
+/** What is on the page, by the selector that finds it. */
+let page;
+
 beforeEach(() => {
+    page = {};
+    globalThis.document = { querySelector: (selector) => page[selector] ?? null };
     tabs.logger.warnings.length = 0;
-    tabs.extensionState.tabContainerMap = {};
+    tabs.extensionState.tabContainerMap = {
+        chart1: { containerId: 'tabs', tabCId: 't1', tabLabel: 'Chart' },
+    };
+});
+
+afterEach(() => {
+    delete globalThis.document;
 });
 
 // ---------------------------------------------------------------------------
@@ -107,4 +119,68 @@ for (const id of ['sheet1', 'box', 'tabs']) {
 test("an object that can't be read is skipped, and the others are found", async () => {
     await tabs.buildTabContainerMap(sheetApp(['chart0', 'chart0', 'chart0']), adapter);
     assert.deepEqual(tabs.extensionState.tabContainerMap, FOUND);
+});
+
+// ---------------------------------------------------------------------------
+// Opening a tab
+// ---------------------------------------------------------------------------
+
+const CHART = '.qv-object-chart1';
+const TAB = '[data-testid="container-tab-t1"]';
+
+let clicks;
+
+/** Put the tab's button on the page. A click on it shows the chart. */
+function showTab() {
+    clicks = 0;
+    page[TAB] = {
+        click: () => {
+            clicks += 1;
+            page[CHART] = { id: 'chart' };
+        },
+    };
+}
+
+const open = (options) => tabs.ensureTabVisible('chart1', 'client-managed', 'default', options);
+
+test('a tab that is on the page is opened at once', async () => {
+    showTab();
+    const opening = open();
+    assert.equal(clicks, 1);
+    assert.equal(await opening, page[CHART]);
+});
+
+test('a missing tab is given up at once, unless it is to be waited for', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+    assert.equal(await open(), null);
+    assert.equal(tabs.logger.warnings.length, 1);
+});
+
+test('a tab that shows up within 2 seconds is opened', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+    const opening = open({ waitForTab: true });
+    t.mock.timers.tick(1900);
+    showTab();
+    t.mock.timers.tick(50);
+    assert.equal(await opening, page[CHART]);
+    assert.equal(clicks, 1);
+});
+
+test('a tab that never shows up is given up after 2 seconds', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+    const opening = open({ waitForTab: true });
+    t.mock.timers.tick(2000);
+    assert.equal(await opening, null);
+});
+
+test('a tab that shows up once nobody wants it any more is not opened', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+    let wanted = true;
+    const opening = open({ waitForTab: true, isWanted: () => wanted });
+    t.mock.timers.tick(500);
+    wanted = false;
+    showTab();
+    t.mock.timers.tick(50);
+    assert.equal(await opening, null);
+    assert.equal(clicks, 0);
 });

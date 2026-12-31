@@ -1,3 +1,5 @@
+import { DEFAULT_PREFIX } from './tour/tour-state';
+
 /**
  * Default properties for a new Onboard.qs object. The start buttons and the
  * demo tour's buttons take the given texts, which supernova() reads in the
@@ -56,6 +58,10 @@ export default function initialProperties(texts) {
         progressBarColor: { color: '#00b856', index: '-1' },
         security: {
             allowedUriPatterns: '',
+        },
+        tourState: {
+            publish: false,
+            prefix: DEFAULT_PREFIX,
         },
         tours: [
             {

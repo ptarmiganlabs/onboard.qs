@@ -178,10 +178,19 @@ export function waitForElement(selector, timeout = 2000, interval = 50) {
  * @param {string} objectId - The Qlik child object ID.
  * @param {string} platformType - 'client-managed' or 'cloud'.
  * @param {string} [codePath] - Code-path name for selector lookup (default: 'default').
+ * @param {object} [options] - Options.
+ * @param {boolean} [options.waitForTab] - Whether to wait for a tab whose button isn't on the page
+ *     yet. A tab can have a show condition of its own, which something changed just now can fulfil.
+ * @param {() => boolean} [options.isWanted] - Whether the tab is still to be opened after that wait.
  * @returns {Promise<Element|null>} The child object's DOM element after
  *     the tab switch (or null if not found / not in a tab container).
  */
-export async function ensureTabVisible(objectId, platformType, codePath = 'default') {
+export async function ensureTabVisible(
+    objectId,
+    platformType,
+    codePath = 'default',
+    { waitForTab = false, isWanted = () => true } = {}
+) {
     const tabInfo = getTabInfo(objectId);
     if (!tabInfo) {
         // Not inside a tab container — nothing to do
@@ -201,7 +210,11 @@ export async function ensureTabVisible(objectId, platformType, codePath = 'defau
     // Find and click the tab button
     // TODO: Cloud — if Cloud uses a different tab switching mechanism, add platform branch here
     const tabButtonSelector = selectors.tabButton(tabInfo.tabCId);
-    const tabButton = document.querySelector(tabButtonSelector);
+    let tabButton = document.querySelector(tabButtonSelector);
+    if (!tabButton && waitForTab) {
+        tabButton = await waitForElement(tabButtonSelector);
+        if (!isWanted()) return null;
+    }
 
     if (!tabButton) {
         logger.warn(

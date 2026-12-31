@@ -14,6 +14,7 @@ import { renderWidget, renderEditPlaceholder, openAboutModal } from './ui/widget
 import { openTourEditorFor } from './ui/tour-editor';
 import { endAutoStartVisit } from './tour/tour-helpers';
 import { closeTourForSheet, refreshRunningTour } from './tour/tour-runner';
+import { followTourState } from './tour/tour-state';
 import { registerToolbarTours, unregisterToolbarTours } from './ui/toolbar-injector';
 import { detectPlatform, detectPlatformType, getPlatformAdapter } from './platform/index';
 import { ensureUniqueTourIds } from './util/tour-ids';
@@ -530,6 +531,22 @@ export default function supernova(galaxy) {
                     unregisterToolbarTours(layout.qInfo.qId);
                 };
             }, [element, layout, isEditMode, platform, adapter]);
+
+            // Create the variables this object's tours publish their state
+            // in, if it is set to do that (#365), also while editing, so they
+            // can be used in the sheet's expressions. After the effect above,
+            // which starts looking up the sheet's tab containers.
+            useEffect(() => {
+                if (!isEditMode && (!platform || !adapter)) return;
+                return followTourState(app, layout, { editing: isEditMode });
+            }, [
+                app,
+                layout.tourState?.publish,
+                layout.tourState?.prefix,
+                isEditMode,
+                platform,
+                adapter,
+            ]);
         },
 
         ext: ext(galaxy),

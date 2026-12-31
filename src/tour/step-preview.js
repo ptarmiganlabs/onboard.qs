@@ -5,13 +5,14 @@
  */
 
 import { getObjectSelectorSync } from '../platform/index';
-import { ensureTabVisible } from '../util/tab-switcher';
+import { ensureTabVisible, getTabInfo } from '../util/tab-switcher';
 import { runStepActions, targetsObject, waitsForRedraw } from './step-actions';
-import { waitForRedraw } from './wait-for-redraw';
+import { waitForRedraw, waitForTarget } from './wait-for-redraw';
 
 /**
- * Do for a preview what a tour does before it shows a step: run the step's
- * actions, and wait for its object to redraw if the step asks for that.
+ * Do for a preview what a tour does before it shows a step: publish the
+ * step's state, run its actions, and wait for its target, or for that to
+ * redraw if the step asks for it.
  *
  * @param {object} step - The step as it is in the editor, saved or not.
  * @param {object} context - What the preview runs in.
@@ -21,14 +22,39 @@ import { waitForRedraw } from './wait-for-redraw';
  * @param {string} context.label - Names the step in the log.
  * @param {(change: import('./undo-log').Change) => void} context.note - Told about each change
  *   right before it is made, so the caller can put it back when the preview closes.
+ * @param {ReturnType<typeof import('./tour-state').openTourState>} [context.tourState] - Publishes
+ *   the state (#365). The caller ends it when the preview closes. Null if nothing is published.
+ * @param {import('./tour-state').PublishedStep} [context.position] - What to publish.
  *
  * @returns {Promise<void>} Resolves when the step can be shown.
  */
-export async function prepareStepPreview(step, { app, platformType, isWanted, label, note }) {
-    const changed = await runStepActions(step, { app, isWanted, label, note });
+export async function prepareStepPreview(
+    step,
+    { app, platformType, isWanted, label, note, tourState = null, position }
+) {
+    let published = false;
+    if (tourState) {
+        await tourState.ready();
+        if (!isWanted()) return;
+        published = tourState.publish(position);
+    }
+    const ran = await runStepActions(step, { app, isWanted, label, note });
+    if ((!ran && !published) || !isWanted()) return;
+
     const objectId = targetsObject(step) ? step.targetObjectId : '';
-    if (!changed || !isWanted() || !objectId || !waitsForRedraw(step)) return;
-    await ensureTabVisible(objectId, platformType);
-    if (!isWanted()) return;
-    await waitForRedraw(app, objectId, getObjectSelectorSync(platformType, objectId));
+    const waits = Boolean(objectId) && waitsForRedraw(step, published);
+    if (objectId && (waits || published)) {
+        await ensureTabVisible(objectId, platformType, undefined, { waitForTab: true, isWanted });
+        if (!isWanted()) return;
+    }
+    if (waits) {
+        await waitForRedraw(app, objectId, getObjectSelectorSync(platformType, objectId));
+    } else if (published && objectId) {
+        // A target in a tab has been waited for above
+        if (!getTabInfo(objectId)) {
+            await waitForTarget(getObjectSelectorSync(platformType, objectId));
+        }
+    } else if (published && step.selectorType === 'css') {
+        await waitForTarget(step.customCssSelector);
+    }
 }
