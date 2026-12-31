@@ -254,9 +254,10 @@ function areTabsDrawn(tabs) {
  *
  * The engine handles calls in the order they come, so the layout asked for
  * here has the conditions' new results. If the tab bar matches them already,
- * there is nothing to wait for. If the layout can't be read, or the container
- * is set to show its tabs in another way than as buttons, a short pause has
- * to do.
+ * and is the same as before the layout was asked for, there is nothing to
+ * wait for. If it changed meanwhile, Sense was the faster one, and has only
+ * just redrawn it. If the layout can't be read, or the container is set to
+ * show its tabs in another way than as buttons, a short pause has to do.
  *
  * @param {object} app - The Enigma app handle.
  * @param {string} containerId - The tab container's object ID.
@@ -268,6 +269,17 @@ function areTabsDrawn(tabs) {
  */
 async function waitForTabs(app, containerId, selectors, isWanted) {
     const deadline = Date.now() + TABS_TIMEOUT_MS;
+    const known = Object.values(extensionState.tabContainerMap).filter(
+        (tab) => tab.containerId === containerId
+    );
+    /**
+     * Find the buttons of the container's tabs.
+     *
+     * @returns {Array<Element|null>} One for each tab, null for a tab that isn't on the page.
+     */
+    const findButtons = () =>
+        known.map(({ tabCId }) => document.querySelector(selectors.tabButton(tabCId)));
+    const before = findButtons();
     const layout = await Promise.race([
         readLayout(app, containerId).catch(() => null),
         pause(TABS_TIMEOUT_MS),
@@ -277,7 +289,11 @@ async function waitForTabs(app, containerId, selectors, isWanted) {
         selector: selectors.tabButton(childRefId),
         shown: isTabShown(condition),
     }));
-    if (areTabsDrawn(tabs)) return;
+    if (areTabsDrawn(tabs)) {
+        const isRedrawn = findButtons().some((button, i) => button !== before[i]);
+        if (isRedrawn) await pause(TABS_MARGIN_MS);
+        return;
+    }
     const hasButtons = tabs.some(({ selector }) => document.querySelector(selector));
     const isOnPage = Boolean(document.querySelector(selectors.objectById(containerId)));
     if (tabs.length === 0 || (isOnPage && !hasButtons)) {

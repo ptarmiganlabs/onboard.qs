@@ -77,12 +77,19 @@ const THREE = { tab: 'Three', on: ['vOnboardStepIndex', '3'] };
  * @param {string} [options.open] - The tab that is open.
  * @param {boolean} [options.publish] - Whether the object publishes the tour's state.
  * @param {'fails'|'empty'|'never'} [options.layout] - What is wrong with the container's layout.
+ * @param {number} [options.layoutAfter] - How long the engine's answer with it takes, in milliseconds.
  * @param {object} [options.container] - Options for the stand-in container.
  * @returns {Promise<object>} The page, once it is ready.
  */
-async function openPage(t, { tabs, open = 'First', publish = true, layout = '', container = {} }) {
-    const page = await browser.newPage();
-    t.after(() => page.close());
+async function openPage(
+    t,
+    { tabs, open = 'First', publish = true, layout = '', layoutAfter = 0, container = {} }
+) {
+    // In a window of its own: Chrome stops drawing in a page once another one
+    // is opened in front of it, and the popover isn't shown until then
+    const context = await browser.createBrowserContext();
+    t.after(() => context.close());
+    const page = await context.newPage();
     await page.setContent('<!DOCTYPE html><html><body></body></html>');
     await page.addScriptTag({ content: bundle });
     await page.evaluate(
@@ -90,7 +97,7 @@ async function openPage(t, { tabs, open = 'First', publish = true, layout = '', 
          window.addSessionVariables = ${addSessionVariables}`
     );
     await page.evaluate(
-        async (tabs, open, publish, layout, container) => {
+        async (tabs, open, publish, layout, layoutAfter, container) => {
             window.log = [];
             const value = (name) => (name in window.app.session ? window.app.read(name) : '');
             let box;
@@ -107,6 +114,7 @@ async function openPage(t, { tabs, open = 'First', publish = true, layout = '', 
                             window.log.push(`layout of ${id}`);
                             if (layout === 'fails') throw new Error('Access denied');
                             if (layout === 'never') await new Promise(() => {});
+                            await new Promise((resolve) => setTimeout(resolve, layoutAfter));
                             return layout === 'empty' ? {} : box.layout();
                         },
                     }),
@@ -142,9 +150,15 @@ async function openPage(t, { tabs, open = 'First', publish = true, layout = '', 
             window.go = async (button, wanted) => {
                 const logged = window.log.length;
                 const start = performance.now();
+                let clickedAfter = null;
+                const onClick = ({ target }) => {
+                    if (target.closest('[role="tab"]')) clickedAfter ??= performance.now() - start;
+                };
+                document.addEventListener('click', onClick, true);
                 document.querySelector(`.driver-popover-${button}-btn`).click();
                 await until(() => title() === wanted);
                 const after = performance.now() - start;
+                document.removeEventListener('click', onClick, true);
                 // Longer than the container needs to redraw, so a chart that
                 // is about to go counts as gone
                 await new Promise((resolve) => setTimeout(resolve, settle));
@@ -152,6 +166,7 @@ async function openPage(t, { tabs, open = 'First', publish = true, layout = '', 
                 return {
                     on: target.match(/qv-object-(\w+)/)?.[1] ?? 'nothing',
                     after,
+                    clickedAfter,
                     clicks: window.log.slice(logged).filter((entry) => entry.startsWith('click')),
                     layouts: window.log.slice(logged).filter((x) => x.startsWith('layout')).length,
                 };
@@ -161,6 +176,7 @@ async function openPage(t, { tabs, open = 'First', publish = true, layout = '', 
         open,
         publish,
         layout,
+        layoutAfter,
         container
     );
     return page;
@@ -204,7 +220,7 @@ async function startTour(page, steps) {
  *
  * @param {object} page - The page.
  * @param {object[]} steps - Its steps.
- * @returns {Promise<Array<{step: string, wanted: string, on: string, after: number, clicks: string[], layouts: number}>>}
+ * @returns {Promise<Array<{step: string, wanted: string, on: string, after: number, clickedAfter: number|null, clicks: string[], layouts: number}>>}
  *   For each move, the chart its popover should be on, the one it is on, and how it got there.
  */
 async function walk(page, steps) {
@@ -293,6 +309,21 @@ describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, (
         });
     }
 
+    // The tab bar is redrawn after 80 ms, and the first tab is open 40 ms later
+    for (const [name, options] of [
+        ['and no telling which tab is open', { layoutAfter: 100, container: { saysOpen: false } }],
+        [
+            'and clicks right after a redraw are ignored',
+            { layoutAfter: 140, container: { deafFor: 50 } },
+        ],
+    ]) {
+        test(`a redraw that is done before the layout is answered, ${name}`, async (t) => {
+            if (unavailable) return t.skip(unavailable);
+            const page = await openPage(t, { tabs: [FIRST, TWO, OTHER], ...options });
+            assertOnTarget(await walk(page, TWO_THEN_OTHERS));
+        });
+    }
+
     test('the same goes for a variable that step actions set, without published state', async (t) => {
         if (unavailable) return t.skip(unavailable);
         const set = (value) => ({ actions: [{ type: 'setVariable', variable: 'vTab', value }] });
@@ -316,9 +347,9 @@ describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, (
             const page = await openPage(t, { tabs: [FIRST, OTHER], publish });
             const moves = await walk(page, [step('first'), step('other'), step('first')]);
             assertOnTarget(moves);
-            for (const { step, after, clicks, layouts } of moves) {
-                // The tab opens 100 ms after the click, and is looked for every 50 ms
-                assert.ok(after < 300, `${step}: ${after} ms`);
+            for (const { step, clickedAfter, clicks, layouts } of moves) {
+                // Less than the margin that is left after a redraw
+                assert.ok(clickedAfter < 80, `${step}: ${clickedAfter} ms`);
                 assert.equal(clicks.length, 1, step);
                 assert.equal(layouts, publish ? 1 : 0, step);
             }

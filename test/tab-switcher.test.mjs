@@ -302,6 +302,37 @@ for (const [result, isThere, waits] of [
     });
 }
 
+for (const [name, isThere, redraw, waits] of [
+    ['the tab comes', false, () => showClosedTab(), true],
+    ['the tab is drawn anew', true, () => showClosedTab(), true],
+    ['nothing changes', true, () => {}, false],
+    ['a tab in another container comes', true, () => showOther('t9'), false],
+]) {
+    test(`${name} while the layout is on its way: ${waits ? 'wait' : 'click at once'}`, async (t) => {
+        t.mock.timers.enable(TIMERS);
+        tabs.extensionState.tabContainerMap = {
+            ...FOUND,
+            chart9: { containerId: 'tabs9', tabCId: 't9', tabLabel: 'Nine' },
+        };
+        showOther('t0', 'true');
+        if (isThere) showClosedTab();
+        const app = changedApp({ t0: '', t1: -1 });
+        const { getObject } = app;
+        app.getObject = async (id) => {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            return getObject(id);
+        };
+        clicks = 0;
+        open({ changedApp: app });
+        await pass(t, 40);
+        redraw();
+        await pass(t, 20);
+        assert.equal(clicks, waits ? 0 : 1);
+        await pass(t, 100);
+        assert.equal(clicks, 1);
+    });
+}
+
 test('while no tab is open, Sense is not done yet', async (t) => {
     t.mock.timers.enable(TIMERS);
     showClosedTab();

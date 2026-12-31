@@ -18,6 +18,9 @@
  * @param {boolean} [options.byPlace] - Whether the open tab is remembered by its place in the tab
  *   bar, so another one is open once a tab before it comes or goes.
  * @param {boolean} [options.tabBar] - Whether the tabs have buttons.
+ * @param {boolean} [options.saysOpen] - Whether the buttons say which tab is open.
+ * @param {number} [options.deafFor] - How long clicks are ignored once the tab bar was redrawn and a
+ *   tab is open, in milliseconds. Whether Sense does that isn't known.
  * @param {string[]} options.log - Gets an entry for each click on a tab.
  * @returns {{changed: () => void, layout: () => object, tabContainerMap: object}} To be called after
  *   a set, the container's layout as the engine gives it, and what Onboard.qs knows of the tabs.
@@ -28,6 +31,8 @@ export function addTabContainer({
     redrawAfter = 80,
     byPlace = false,
     tabBar = true,
+    saysOpen = true,
+    deafFor = 0,
     log,
 }) {
     const isShown = ({ shown }) => !shown || shown();
@@ -37,6 +42,7 @@ export function addTabContainer({
     const panel = box.appendChild(document.createElement('div'));
     let drawn = tabs.filter(isShown);
     let opening;
+    let deafUntil = 0;
 
     const draw = () => {
         bar.replaceChildren(
@@ -45,9 +51,10 @@ export function addTabContainer({
                 button.textContent = tab;
                 button.dataset.testid = `container-tab-${tab}`;
                 button.setAttribute('role', 'tab');
-                button.setAttribute('aria-selected', String(tab === open));
+                if (saysOpen) button.setAttribute('aria-selected', String(tab === open));
                 button.onclick = () => {
                     log.push(`click ${tab}`);
+                    if (performance.now() < deafUntil) return;
                     clearTimeout(opening);
                     opening = setTimeout(() => {
                         open = tab;
@@ -76,6 +83,7 @@ export function addTabContainer({
                 drawn = now;
                 if (drawn.some(({ tab }) => tab === open)) {
                     if (byPlace) open = (drawn[place] ?? drawn[0]).tab;
+                    deafUntil = performance.now() + deafFor;
                     draw();
                     return;
                 }
@@ -85,6 +93,7 @@ export function addTabContainer({
                 setTimeout(() => {
                     clearTimeout(opening);
                     open = drawn[0].tab;
+                    deafUntil = performance.now() + deafFor;
                     draw();
                 }, 40);
             }, redrawAfter);
