@@ -56,8 +56,8 @@ export const READY_TIMEOUT_MS = 5000;
 
 /**
  * How long a step waits for the engine's answer to the set of its state. It
- * normally takes less than 0.1 seconds, but the answer can come late behind a
- * chart that is slow to calculate.
+ * normally takes less than 0.1 seconds, also while a chart is being
+ * calculated, but longer if the connection is slow, and forever if it is lost.
  *
  * @type {number}
  */
