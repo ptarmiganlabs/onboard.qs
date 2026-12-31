@@ -1,0 +1,400 @@
+/**
+ * Tests in headless Chrome for steps whose target is in a tab container that
+ * redraws its tabs when the tour moves (#365): a tab with a show condition on
+ * a variable comes or goes, and a click made before Sense has caught up is
+ * lost. With the real tour editor, tour runner and driver.js, a fake Qlik app
+ * and a stand-in for the container.
+ *
+ * It uses the puppeteer that md-to-pdf brings in, and the tests are skipped
+ * when that or its Chrome isn't there.
+ *
+ * Run with `npm test`.
+ */
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
+import { addSessionVariables } from './support/session-variables.mjs';
+import { addTabContainer } from './support/tab-container.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..');
+const src = (...parts) => JSON.stringify(path.join(root, 'src', ...parts));
+
+let browser;
+let unavailable;
+let bundle;
+
+before(async () => {
+    try {
+        const { default: puppeteer } = await import('puppeteer');
+        browser = await puppeteer.launch({ headless: true });
+    } catch (error) {
+        unavailable = `headless Chrome isn't available: ${error.message.split('\n')[0]}`;
+        return;
+    }
+    const { outputFiles } = await esbuild.build({
+        stdin: {
+            contents: [
+                `export { openTourEditor } from ${src('ui', 'tour-editor.js')};`,
+                `export { runTour } from ${src('tour', 'tour-runner.js')};`,
+                `export { followTourState } from ${src('tour', 'tour-state.js')};`,
+                `export { extensionState } from ${src('util', 'extension-state.js')};`,
+            ].join('\n'),
+            resolveDir: root,
+        },
+        bundle: true,
+        format: 'iife',
+        globalName: 'onboard',
+        write: false,
+        logLevel: 'silent',
+        define: {
+            __BUILD_TYPE__: '"development"',
+            __PACKAGE_VERSION__: '"test"',
+            __BUILD_DATE__: '"test"',
+        },
+    });
+    bundle = outputFiles[0].text;
+});
+
+after(() => browser?.close());
+
+/** Tabs by name: `First` holds the chart `first`, and is shown while a variable has a value. */
+const FIRST = { tab: 'First' };
+const OTHER = { tab: 'Other' };
+const TWO = { tab: 'Two', on: ['vOnboardStepIndex', '2'] };
+const THREE = { tab: 'Three', on: ['vOnboardStepIndex', '3'] };
+
+/**
+ * Open a page with a fake app in `window.app`, a tab container, and an
+ * Onboard.qs object. `window.log` holds the clicks on tabs and the layouts
+ * asked for, and `window.go()` moves the tour.
+ *
+ * @param {import('node:test').TestContext} t - The test, which closes the page when it ends.
+ * @param {object} options - Options.
+ * @param {Array<{tab: string, on?: string[]}>} options.tabs - The tabs.
+ * @param {string} [options.open] - The tab that is open.
+ * @param {boolean} [options.publish] - Whether the object publishes the tour's state.
+ * @param {'fails'|'empty'|'never'} [options.layout] - What is wrong with the container's layout.
+ * @param {object} [options.container] - Options for the stand-in container.
+ * @returns {Promise<object>} The page, once it is ready.
+ */
+async function openPage(t, { tabs, open = 'First', publish = true, layout = '', container = {} }) {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    await page.setContent('<!DOCTYPE html><html><body></body></html>');
+    await page.addScriptTag({ content: bundle });
+    await page.evaluate(
+        `${addTabContainer}; window.addTabContainer = addTabContainer;
+         window.addSessionVariables = ${addSessionVariables}`
+    );
+    await page.evaluate(
+        async (tabs, open, publish, layout, container) => {
+            window.log = [];
+            const value = (name) => (name in window.app.session ? window.app.read(name) : '');
+            let box;
+            window.app = window.addSessionVariables(
+                {
+                    id: 'app1',
+                    variables: {},
+                    checkExpression: async () => ({ qErrorMsg: '' }),
+                    getVariableByName: async () => {
+                        throw Object.assign(new Error('Object not found'), { code: -2 });
+                    },
+                    getObject: async (id) => ({
+                        getLayout: async () => {
+                            window.log.push(`layout of ${id}`);
+                            if (layout === 'fails') throw new Error('Access denied');
+                            if (layout === 'never') await new Promise(() => {});
+                            return layout === 'empty' ? {} : box.layout();
+                        },
+                    }),
+                    createSessionObject: async () => ({ id: 'list', getLayout: async () => ({}) }),
+                    destroySessionObject: async () => {},
+                },
+                (entry) => !entry.startsWith('create') && box.changed()
+            );
+            await window.app.createSessionVariable({ qName: 'vTab', qDefinition: '1' });
+            box = window.addTabContainer({
+                open,
+                log: window.log,
+                ...container,
+                tabs: tabs.map(({ tab, on }) => ({
+                    tab,
+                    chart: tab.toLowerCase(),
+                    ...(on ? { shown: () => value(on[0]) === on[1] } : {}),
+                })),
+            });
+            const { extensionState, followTourState } = window.onboard;
+            extensionState.app = window.app;
+            extensionState.tabContainerMap = box.tabContainerMap;
+            window.tourState = { publish, prefix: 'vOnboard' };
+            followTourState(window.app, { qInfo: { qId: 'obj1' }, tourState: window.tourState });
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            const settle = 200 + (container.redrawAfter ?? 80);
+            const title = () => document.querySelector('.driver-popover-title')?.textContent;
+            const until = async (ready) => {
+                while (!ready()) await new Promise((resolve) => setTimeout(resolve, 5));
+            };
+            /** Click a popover button, and say where the popover for a step points. */
+            window.go = async (button, wanted) => {
+                const logged = window.log.length;
+                const start = performance.now();
+                document.querySelector(`.driver-popover-${button}-btn`).click();
+                await until(() => title() === wanted);
+                const after = performance.now() - start;
+                // Longer than the container needs to redraw, so a chart that
+                // is about to go counts as gone
+                await new Promise((resolve) => setTimeout(resolve, settle));
+                const target = document.querySelector('.driver-active-element')?.className ?? '';
+                return {
+                    on: target.match(/qv-object-(\w+)/)?.[1] ?? 'nothing',
+                    after,
+                    clicks: window.log.slice(logged).filter((entry) => entry.startsWith('click')),
+                    layouts: window.log.slice(logged).filter((x) => x.startsWith('layout')).length,
+                };
+            };
+        },
+        tabs,
+        open,
+        publish,
+        layout,
+        container
+    );
+    return page;
+}
+
+/**
+ * A step that points at a chart in a tab, or a dialog.
+ *
+ * @param {string} [chart] - The chart.
+ * @param {object} [more] - More of the step.
+ * @returns {object} The step, titled with its chart and place by startTour().
+ */
+const step = (chart, more = {}) => ({
+    selectorType: chart ? 'object' : 'none',
+    ...(chart ? { targetObjectId: chart } : {}),
+    popoverTitle: chart ?? 'dialog',
+    ...more,
+});
+
+/**
+ * Start a tour, and wait for its first step.
+ *
+ * @param {object} page - The page.
+ * @param {object[]} steps - The steps.
+ * @returns {Promise<void>} Resolves once the step is shown.
+ */
+async function startTour(page, steps) {
+    await page.evaluate(
+        (steps) =>
+            window.onboard.runTour(
+                { tourId: 't1', tourName: 'Demo', steps },
+                { appId: 'app1', objectId: 'obj1', platformType: 'client-managed' }
+            ),
+        steps.map((s, i) => ({ ...s, popoverTitle: `${i + 1} ${s.popoverTitle}` }))
+    );
+    await page.waitForSelector('.driver-popover');
+}
+
+/**
+ * Go through a tour to its end, back to its start and to its end again.
+ *
+ * @param {object} page - The page.
+ * @param {object[]} steps - Its steps.
+ * @returns {Promise<Array<{step: string, wanted: string, on: string, after: number, clicks: string[], layouts: number}>>}
+ *   For each move, the chart its popover should be on, the one it is on, and how it got there.
+ */
+async function walk(page, steps) {
+    await startTour(page, steps);
+    const places = steps.map((s, i) => i);
+    const moves = [
+        ...places.slice(1).map((i) => ['next', i]),
+        ...places
+            .slice(0, -1)
+            .reverse()
+            .map((i) => ['prev', i]),
+        ...places.slice(1).map((i) => ['next', i]),
+    ];
+    const results = [];
+    for (const [button, i] of moves) {
+        const title = `${i + 1} ${steps[i].popoverTitle}`;
+        const result = await page.evaluate((b, t) => window.go(b, t), button, title);
+        results.push({
+            step: `${button} to ${title}`,
+            wanted: steps[i].targetObjectId ?? 'nothing',
+            ...result,
+        });
+    }
+    return results;
+}
+
+/**
+ * Check that each popover was on its chart, without a wait that timed out.
+ *
+ * @param {Awaited<ReturnType<typeof walk>>} moves - The moves.
+ */
+function assertOnTarget(moves) {
+    for (const { step, wanted, on, after, clicks } of moves) {
+        if (wanted !== 'nothing') assert.equal(on, wanted, step);
+        assert.ok(after < 1500, `${step}: ${after} ms`);
+        assert.ok(clicks.length <= 1, `${step}: ${clicks}`);
+    }
+}
+
+const TWO_THEN_OTHERS = [step(), step('two'), step('other'), step('first')];
+
+// Each waits most of the time, so they run side by side
+describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, () => {
+    for (const [name, options, steps] of [
+        ['a tab of its own, then another tab', { tabs: [FIRST, TWO, OTHER] }, TWO_THEN_OTHERS],
+        [
+            'a tab of its own, then the next step has one too',
+            { tabs: [FIRST, TWO, THREE, OTHER] },
+            [step('other'), step('two'), step('three'), step('first')],
+        ],
+        ...[250, 500].map((redrawAfter) => [
+            `a redraw after ${redrawAfter} ms`,
+            { tabs: [FIRST, TWO, OTHER], container: { redrawAfter } },
+            TWO_THEN_OTHERS,
+        ]),
+        [
+            'a tab that comes and goes before the open one, which is the target',
+            { tabs: [TWO, FIRST, OTHER], open: 'Other' },
+            [step('other'), step('other'), step('other')],
+        ],
+        [
+            'the same when Sense keeps the place in the tab bar instead of the tab',
+            { tabs: [TWO, FIRST, OTHER], open: 'Other', container: { byPlace: true } },
+            [step('other'), step('other'), step('other')],
+        ],
+        [
+            'a container whose layout does not say which tabs there are',
+            { tabs: [FIRST, TWO, OTHER], layout: 'empty' },
+            TWO_THEN_OTHERS,
+        ],
+        [
+            'a container without a tab bar, for the chart in its open tab',
+            { tabs: [FIRST, TWO], container: { tabBar: false } },
+            [step('first'), step('first'), step('first')],
+        ],
+        [
+            "a container whose layout can't be read",
+            { tabs: [FIRST, TWO, OTHER], layout: 'fails' },
+            TWO_THEN_OTHERS,
+        ],
+    ]) {
+        test(`each step is shown on its chart: ${name}`, async (t) => {
+            if (unavailable) return t.skip(unavailable);
+            const page = await openPage(t, options);
+            assertOnTarget(await walk(page, steps));
+        });
+    }
+
+    test('the same goes for a variable that step actions set, without published state', async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        const set = (value) => ({ actions: [{ type: 'setVariable', variable: 'vTab', value }] });
+        const page = await openPage(t, {
+            tabs: [FIRST, { tab: 'Two', on: ['vTab', '2'] }, OTHER],
+            publish: false,
+        });
+        assertOnTarget(
+            await walk(page, [
+                step(),
+                step('two', set('2')),
+                step('other', set('3')),
+                step('first'),
+            ])
+        );
+    });
+
+    test('a container where no tab comes or goes costs no time', async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        for (const publish of [true, false]) {
+            const page = await openPage(t, { tabs: [FIRST, OTHER], publish });
+            const moves = await walk(page, [step('first'), step('other'), step('first')]);
+            assertOnTarget(moves);
+            for (const { step, after, clicks, layouts } of moves) {
+                // The tab opens 100 ms after the click, and is looked for every 50 ms
+                assert.ok(after < 300, `${step}: ${after} ms`);
+                assert.equal(clicks.length, 1, step);
+                assert.equal(layouts, publish ? 1 : 0, step);
+            }
+        }
+    });
+
+    test('a container that never answers does not stop the tour', async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        const page = await openPage(t, { tabs: [FIRST, OTHER], layout: 'never' });
+        await startTour(page, [step('first'), step('other')]);
+        const { on, after } = await page.evaluate(() => window.go('next', '2 other'));
+        assert.equal(on, 'other');
+        assert.ok(after >= 1900 && after < 2500, `${after} ms`);
+    });
+
+    test('a tour closed while the tabs are redrawn clicks none of them', async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        const page = await openPage(t, {
+            tabs: [FIRST, TWO, OTHER],
+            container: { redrawAfter: 200 },
+        });
+        await startTour(page, TWO_THEN_OTHERS);
+        await page.evaluate(() => window.go('next', '2 two'));
+        const clicks = await page.evaluate(async () => {
+            const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            await pause(500);
+            window.log.length = 0;
+            document.querySelector('.driver-popover-next-btn').click();
+            await pause(100);
+            document.querySelector('.driver-popover-close-btn').click();
+            await pause(800);
+            return window.log.filter((entry) => entry.startsWith('click'));
+        });
+        assert.deepEqual(clicks, []);
+        assert.equal(await page.$('.driver-popover'), null);
+    });
+
+    for (const publish of [true, false]) {
+        test(`a preview right after another one is shown on its chart, ${publish ? 'with published state' : 'with step actions'}`, async (t) => {
+            if (unavailable) return t.skip(unavailable);
+            const name = publish ? 'vOnboardStepIndex' : 'vTab';
+            const page = await openPage(t, {
+                tabs: [FIRST, { tab: 'Two', on: [name, '2'] }, OTHER],
+                publish,
+            });
+            const set = (value) =>
+                publish ? {} : { actions: [{ type: 'setVariable', variable: 'vTab', value }] };
+            await page.evaluate(
+                (steps) =>
+                    window.onboard.openTourEditor({
+                        layout: {
+                            qInfo: { qId: 'obj1' },
+                            tourState: window.tourState,
+                            tours: [{ tourId: 't1', tourName: 'Demo', steps }],
+                        },
+                        model: { getProperties: async () => ({}), setProperties: async () => {} },
+                        app: window.app,
+                        sheetObjects: [],
+                    }),
+                [step(), step('two', set('2')), step('other', set('3'))]
+            );
+            for (const [i, chart] of [
+                [1, 'two'],
+                [2, 'other'],
+                [1, 'two'],
+                [2, 'other'],
+            ]) {
+                await page.click(
+                    `.onboard-qs-editor__step-item[data-step-index="${i}"] .onboard-qs-editor__step-name`
+                );
+                await page.click('.onboard-qs-editor__preview-step');
+                await page.waitForSelector(`.qv-object-${chart}.driver-active-element`, {
+                    timeout: 1500,
+                });
+                await page.keyboard.press('Escape');
+            }
+        });
+    }
+});

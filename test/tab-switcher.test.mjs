@@ -152,6 +152,9 @@ function showTab() {
             clicks += 1;
             page[CHART] = { id: 'chart' };
         },
+        // It doesn't say whether it is open
+        closest: () => null,
+        querySelector: () => null,
     };
 }
 
@@ -170,31 +173,172 @@ test('a missing tab is given up at once, unless it is to be waited for', async (
     assert.equal(tabs.logger.warnings.length, 1);
 });
 
-test('a tab that shows up within 2 seconds is opened', async (t) => {
-    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
-    const opening = open({ waitForTab: true });
-    t.mock.timers.tick(1900);
+/**
+ * Put another tab's button on the page.
+ *
+ * @param {string} tabCId - The tab.
+ * @param {string|null} [selected] - Its aria-selected, or null if it has none.
+ */
+function showOther(tabCId, selected = 'false') {
+    const button = {
+        closest: () => button,
+        getAttribute: () => selected,
+    };
+    page[`[data-testid="container-tab-${tabCId}"]`] = button;
+}
+
+/**
+ * An app in which something has just changed: the tab container's layout says
+ * which tabs there are to be.
+ *
+ * @param {object} results - The results of the tabs' show conditions, by tab.
+ * @returns {object} The app.
+ */
+const changedApp = (results) => ({
+    getObject: async (id) => ({
+        getLayout: async () => {
+            assert.equal(id, 'tabs');
+            return {
+                objects: Object.entries(results).map(([childRefId, condition]) => ({
+                    childRefId,
+                    condition,
+                })),
+            };
+        },
+    }),
+});
+
+/**
+ * Let time pass, for the mocked timers and for promises.
+ *
+ * @param {object} t - The test.
+ * @param {number} ms - How long.
+ * @returns {Promise<void>} Resolves when that much time has passed.
+ */
+async function pass(t, ms) {
+    for (let i = 0; i <= ms; i += 10) {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (i < ms) t.mock.timers.tick(10);
+    }
+}
+
+const TIMERS = { apis: ['setTimeout', 'setInterval', 'Date'] };
+
+test('a tab that shows up within 2 seconds is opened once Sense is done with the tabs', async (t) => {
+    t.mock.timers.enable(TIMERS);
+    showOther('t0', 'true');
+    clicks = 0;
+    const opening = open({ changedApp: changedApp({ t0: 'NaN', t1: -1 }) });
+    await pass(t, 1800);
     showTab();
-    t.mock.timers.tick(50);
-    assert.equal(await opening, page[CHART]);
+    await pass(t, 90);
+    assert.equal(clicks, 0);
+    await pass(t, 40);
     assert.equal(clicks, 1);
+    assert.equal(await opening, page[CHART]);
 });
 
 test('a tab that never shows up is given up after 2 seconds', async (t) => {
-    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
-    const opening = open({ waitForTab: true });
-    t.mock.timers.tick(2000);
-    assert.equal(await opening, null);
+    t.mock.timers.enable(TIMERS);
+    showOther('t0', 'true');
+    let found;
+    open({ changedApp: changedApp({ t0: 'NaN', t1: -1 }) }).then((element) => (found = element));
+    await pass(t, 1950);
+    assert.equal(found, undefined);
+    await pass(t, 150);
+    assert.equal(found, null);
 });
 
 test('a tab that shows up once nobody wants it any more is not opened', async (t) => {
-    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+    t.mock.timers.enable(TIMERS);
     let wanted = true;
-    const opening = open({ waitForTab: true, isWanted: () => wanted });
-    t.mock.timers.tick(500);
+    clicks = 0;
+    showOther('t0', 'true');
+    const opening = open({
+        changedApp: changedApp({ t0: 'NaN', t1: -1 }),
+        isWanted: () => wanted,
+    });
+    await pass(t, 500);
     wanted = false;
     showTab();
-    t.mock.timers.tick(50);
+    await pass(t, 200);
     assert.equal(await opening, null);
     assert.equal(clicks, 0);
+});
+
+/** Put the target's own button on the page, as one that isn't open. */
+function showClosedTab() {
+    showTab();
+    const button = page[TAB];
+    Object.assign(button, { closest: () => button, getAttribute: () => 'false' });
+}
+
+for (const [result, isThere, waits] of [
+    [-1, true, false],
+    ['-1', true, false],
+    [1, true, false],
+    [-1, false, true],
+    ['-1', false, true],
+    [0, false, false],
+    ['0', false, false],
+    [0, true, true],
+    ['0', true, true],
+    // Without a condition, or with one that doesn't give a number
+    ['', false, false],
+    ['', true, false],
+    ['NaN', false, false],
+    ['NaN', true, false],
+    [undefined, true, false],
+]) {
+    const name = `${JSON.stringify(result)}, and the tab is ${isThere ? '' : 'not '}on the page`;
+    test(`a condition that gave ${name}: ${waits ? 'wait' : 'click at once'}`, async (t) => {
+        t.mock.timers.enable(TIMERS);
+        showClosedTab();
+        showOther('t0', 'true');
+        if (isThere) showOther('t2');
+        open({ changedApp: changedApp({ t0: '', t1: '', t2: result }) });
+        await pass(t, 0);
+        assert.equal(clicks, waits ? 0 : 1);
+    });
+}
+
+test('while no tab is open, Sense is not done yet', async (t) => {
+    t.mock.timers.enable(TIMERS);
+    showClosedTab();
+    showOther('t0');
+    open({ changedApp: changedApp({ t0: '', t1: '' }) });
+    await pass(t, 300);
+    assert.equal(clicks, 0);
+    showOther('t0', 'true');
+    await pass(t, 130);
+    assert.equal(clicks, 1);
+});
+
+test('tabs that do not say which one is open are not waited for', async (t) => {
+    t.mock.timers.enable(TIMERS);
+    showClosedTab();
+    page[TAB].getAttribute = () => null;
+    showOther('t0', null);
+    open({ changedApp: changedApp({ t0: '', t1: '' }) });
+    await pass(t, 0);
+    assert.equal(clicks, 1);
+});
+
+test('the open tab is also recognised by an element inside the one that is clicked', async (t) => {
+    t.mock.timers.enable(TIMERS);
+    showClosedTab();
+    const inner = { getAttribute: () => 'true' };
+    page['[data-testid="container-tab-t0"]'] = { closest: () => null, querySelector: () => inner };
+    open({ changedApp: changedApp({ t0: '', t1: '' }) });
+    await pass(t, 0);
+    assert.equal(clicks, 1);
+});
+
+test('an object that is in no tab is left alone', async () => {
+    const app = { getObject: () => assert.fail('asked for') };
+    const options = { changedApp: app };
+    assert.equal(
+        await tabs.ensureTabVisible('elsewhere', 'client-managed', 'default', options),
+        null
+    );
 });

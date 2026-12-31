@@ -43,8 +43,10 @@ export async function prepareStepPreview(
 
     const objectId = targetsObject(step) ? step.targetObjectId : '';
     const waits = Boolean(objectId) && waitsForRedraw(step, published);
-    if (objectId && (waits || published)) {
-        await ensureTabVisible(objectId, platformType, undefined, { waitForTab: true, isWanted });
+    if (objectId) {
+        // highlightStep() would click the tab at once, also when the actions
+        // have just made Sense redraw the container's tabs
+        await ensureTabVisible(objectId, platformType, undefined, { changedApp: app, isWanted });
         if (!isWanted()) return;
     }
     if (waits) {

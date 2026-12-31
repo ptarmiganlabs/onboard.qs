@@ -824,7 +824,7 @@ export async function runTour(tourConfig, options = {}) {
         const inTab = isInTab(target);
         if (inTab) {
             await ensureTabVisible(target._targetObjectId, platformType, codePath, {
-                waitForTab: changed,
+                changedApp: changed ? app : null,
                 isWanted,
             });
         }

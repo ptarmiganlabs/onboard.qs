@@ -333,7 +333,7 @@ With `tourState.publish` on, an Onboard.qs object publishes the running tour in 
 **When it is set.** `prepareStep()` publishes the step first, before its actions and before the tour is read again, so both see the new state. The set isn't waited for: the engine handles calls in the order they come. `prepareStepPreview()` does the same for the editor's preview.
 
 - **The values can't loop.** Index and count are the step's place in `tour.steps`, not what the show conditions leave, and a new layout never publishes anything.
-- **The target may have to appear first.** Its show condition can depend on the state just published. So `prepareStep()` waits up to 2 seconds for a target that isn't on the page, and `ensureTabVisible()` for a tab button that isn't. After either wait, a tour with `reevaluateEachStep` on is read once more. `waitForRedraw` works without actions too.
+- **The target may have to appear first.** Its show condition can depend on the state just published. So `prepareStep()` waits up to 2 seconds for a target that isn't on the page, and `ensureTabVisible()` for a tab container to [redraw its tabs](#tab-switching-flow). After either wait, a tour with `reevaluateEachStep` on is read once more. `waitForRedraw` works without actions too.
 - **At the end** the state goes to idle after everything has been put back, also for a tour that keeps its changes.
 - **Only the one that published last can do that.** `openTourState()` gives each tour and preview an owner of its own, so the late end of an old one never clears what a newer one has published.
 - **If the variables aren't there yet,** the tour waits for them once, for up to `READY_TIMEOUT_MS` (5 seconds). The engine finishes a chart it is calculating before it creates them. After that the tour goes on, and what it shows by then is published when they come.
@@ -463,12 +463,15 @@ This map is stored in `extensionState` (shared mutable state) and consulted by t
 flowchart TD
     A[Tour step targets objectId] --> B{objectId in tabContainerMap?}
     B -- No --> C[Regular step — no tab switching needed]
-    B -- Yes --> D{DOM element exists?}
+    B -- Yes --> R{Did the step change something?}
+    R -- No --> D{DOM element exists?}
+    R -- Yes --> T[Wait until the container has redrawn its tabs, up to 2s]
+    T --> D
     D -- Yes --> E[Tab already active — proceed]
     D -- No --> F[Look up tabCId from metadata]
     F --> G["querySelector('[data-testid=container-tab-{tabCId}]')"]
     G -- On the page --> H[Click tab button]
-    G -- Missing, and the step changed something --> W[Poll DOM for the button, up to 2s]
+    G -- Missing, and the step changed something --> W[Poll DOM for the button, for the rest of the 2s]
     W -- Appeared --> H
     W -- Timeout --> L
     G -- Missing otherwise --> L
@@ -478,15 +481,17 @@ flowchart TD
     J -- No --> L[Timeout — step may show centered]
 ```
 
+**Waiting for the tabs.** A tab can have a show condition, and a step can change its result: by the [state it publishes](#tour-state-variables), by its [actions](#step-actions), or because Previous put something back. Sense then redraws the tab bar about 100 ms later, and opens the first tab if the open one is gone. A click made before that is lost, and can leave the container in a state where its tabs don't react to clicks. So when something changed just now, `ensureTabVisible()` first reads the container's layout, which has the new results of the conditions in `objects[].condition`. The click waits until the tab buttons match them and one tab is open, plus 100 ms. Buttons that match from the start need no wait. If the layout can't be read, or the container shows its tabs without buttons, it waits 200 ms instead.
+
 ### Key functions
 
-| Function                                                      | Type  | Description                                                                                                                                                                                             |
-| ------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `buildTabContainerMap(app, adapter)`                          | async | Scans sheet for tab containers, populates `extensionState.tabContainerMap`                                                                                                                              |
-| `getTabInfo(objectId)`                                        | sync  | Looks up tab metadata for a child object (returns `null` if not in a tab container)                                                                                                                     |
-| `waitForElement(selector, timeout?, interval?)`               | async | Polls the DOM until a matching element appears or timeout expires                                                                                                                                       |
-| `ensureTabVisible(objectId, platformType, codePath, options)` | async | Checks if tab switch is needed, clicks the tab button, waits for the DOM element to appear. With `waitForTab`, waits for the button first: a tab can have a show condition that the step just fulfilled |
-| `ensureTabVisibleSync(objectId, platformType, codePath)`      | sync  | Synchronous variant used inside driver.js `element()` callbacks (best-effort, no wait)                                                                                                                  |
+| Function                                                      | Type  | Description                                                                                                                                                                                            |
+| ------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `buildTabContainerMap(app, adapter)`                          | async | Scans sheet for tab containers, populates `extensionState.tabContainerMap`                                                                                                                             |
+| `getTabInfo(objectId)`                                        | sync  | Looks up tab metadata for a child object (returns `null` if not in a tab container)                                                                                                                    |
+| `waitForElement(selector, timeout?, interval?)`               | async | Polls the DOM until a matching element appears or timeout expires                                                                                                                                      |
+| `ensureTabVisible(objectId, platformType, codePath, options)` | async | Checks if tab switch is needed, clicks the tab button, waits for the DOM element to appear. With `changedApp`, first waits for the container to redraw its tabs, and for a button that isn't there yet |
+| `ensureTabVisibleSync(objectId, platformType, codePath)`      | sync  | Synchronous variant used inside driver.js `element()` callbacks (best-effort, no wait)                                                                                                                 |
 
 ### Integration with tour runner
 

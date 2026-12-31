@@ -119,8 +119,14 @@ async function openPage({ tourState = ON, inTab = false } = {}) {
                     getVariableByName: async () => {
                         throw Object.assign(new Error('Object not found'), { code: -2 });
                     },
-                    getObject: async () => ({
-                        getLayout: async () => window.log.push('layout read'),
+                    getObject: async (id) => ({
+                        getLayout: async () => {
+                            window.log.push(id === 'tabs' ? 'tabs read' : 'layout read');
+                            const isShown = window.app.read('vOnboardStepIndex') === '2';
+                            return id === 'tabs'
+                                ? { objects: [{ childRefId: 't1', condition: isShown ? -1 : 0 }] }
+                                : {};
+                        },
                     }),
                     createSessionObject: async () => ({ id: 'list', getLayout: async () => ({}) }),
                     destroySessionObject: async () => {},
@@ -372,7 +378,7 @@ for (const inTab of [false, true]) {
         await page.keyboard.press('Escape');
         assert.deepEqual(await page.evaluate(() => window.log), [
             'vOnboardState=2|2|t1|Demo',
-            ...(inTab ? ['tab'] : []),
+            ...(inTab ? ['tabs read', 'tab'] : []),
             'vOnboardState=0|0||',
         ]);
         assert.notEqual(
