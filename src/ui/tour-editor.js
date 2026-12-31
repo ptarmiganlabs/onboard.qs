@@ -1,6 +1,6 @@
 import logger from '../util/logger';
 import { generateUUID } from '../util/uuid';
-import { highlightStep, destroyTour } from '../tour/tour-runner';
+import { destroyTour, highlightStep, openPreview } from '../tour/tour-runner';
 import { detectPlatformType, getPlatformAdapter } from '../platform/index';
 import { exportToursAndTheme, importFromFile, mergeTours } from '../tour/tour-io';
 import { createTabbedMarkdownEditor } from './markdown-toolbar';
@@ -420,12 +420,15 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 const undoLog = createUndoLog(label);
 
                 /**
-                 * Dismiss preview when the Escape key is pressed.
+                 * Dismiss preview when the Escape key is pressed. The focus
+                 * can still be in the hidden editor, which would close too if
+                 * the key press got there.
                  *
                  * @param {KeyboardEvent} e - The keyboard event.
                  */
                 const dismissOnKey = (e) => {
                     if (e.key === 'Escape') {
+                        e.stopPropagation();
                         restoreEditor();
                     }
                 };
@@ -433,7 +436,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 /**
                  * Dismiss preview on any mouse click by the user. Opening the
                  * tab that the step's object is in clicks it from code, which
-                 * also ends up here once the step has actions to run first.
+                 * also ends up here.
                  *
                  * @param {MouseEvent} e - The click event.
                  */
@@ -445,13 +448,18 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                  * Restore the editor overlay and clean up the preview. What
                  * the step's actions changed is put back, whatever the tour's
                  * "When the tour ends" says: a preview is only a look.
+                 *
+                 * Closing the highlight calls this too, whoever closes it, so
+                 * the second call does nothing.
                  */
                 function restoreEditor() {
+                    if (dismissed) return;
                     dismissed = true;
                     clearTimeout(autoTimer);
-                    document.removeEventListener('keydown', dismissOnKey);
-                    document.removeEventListener('click', dismissOnClick);
+                    window.removeEventListener('keydown', dismissOnKey, true);
+                    window.removeEventListener('click', dismissOnClick, true);
                     activePreviewCleanup = null;
+                    previewClosed();
                     undoLog.putBack();
                     if (currentHighlight) {
                         destroyTour(currentHighlight);
@@ -461,14 +469,14 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 }
 
                 activePreviewCleanup = restoreEditor;
+                // From here on, no tour starts over it
+                const previewClosed = openPreview(restoreEditor);
 
-                // Use setTimeout(0) so the current click event doesn't
-                // immediately trigger the dismiss listener
-                setTimeout(() => {
-                    if (dismissed) return;
-                    document.addEventListener('keydown', dismissOnKey);
-                    document.addEventListener('click', dismissOnClick);
-                }, 0);
+                // On the window, in the capture phase, before anything can stop
+                // them: driver.js does so with clicks on its popover and dimmed
+                // area. The click on Preview is past the window already
+                window.addEventListener('keydown', dismissOnKey, true);
+                window.addEventListener('click', dismissOnClick, true);
 
                 /**
                  * Show the step, unless the preview was dismissed while its
@@ -482,7 +490,8 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                             step,
                             platformType,
                             undefined,
-                            layout?.qInfo?.qId
+                            layout?.qInfo?.qId,
+                            restoreEditor
                         );
                         // Auto-dismiss after 5 seconds
                         autoTimer = setTimeout(restoreEditor, 5000);

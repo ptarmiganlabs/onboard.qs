@@ -174,9 +174,11 @@ export function currentConfig() {
 }
 
 /**
- * Close any tour still running, and forget what was shown.
+ * Close any tour or highlight that is still there, through its instance, so
+ * tour-runner.js knows about it, and forget what was shown.
  */
 export function reset() {
-    if (state.active) destroy();
+    current?.destroy();
+    current = null;
     shown.length = 0;
 }

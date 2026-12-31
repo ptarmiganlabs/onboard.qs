@@ -350,6 +350,83 @@ async function readCurrentTour(getLayout, tourConfig) {
 }
 
 /**
+ * The driver.js instance made last, until it ends. driver.js keeps one
+ * configuration and state for all its instances, so only one can be in use.
+ *
+ * @type {object|null}
+ */
+let currentDriver = null;
+
+/**
+ * Create a driver.js instance that tells its caller when it ends, once,
+ * whichever way it ends.
+ *
+ * The instance before it is ended first. Otherwise either could close the
+ * other on screen, and only one of them would be told.
+ *
+ * driver.js's own onDestroyed can't be used for that: it is left out until the
+ * first step's animation is done, 0.4 s after its popover appears (#408, #409).
+ * onDestroyStarted is called from the start, but only for the user's ways of
+ * ending it. So it is sent on to the instance's destroy(), which this replaces.
+ *
+ * @param {object} config - driver.js configuration, without onDestroyStarted.
+ * @param {() => void} onEnd - Called right after driver.js has cleaned up.
+ *
+ * @returns {object} The driver.js instance.
+ */
+function createDriver(config, onEnd) {
+    if (currentDriver) abandonDriver(currentDriver);
+    const driverObj = driver({
+        ...config,
+        /**
+         * End it when the user closes it, or moves past either end. With this
+         * callback, driver.js leaves that to it.
+         */
+        onDestroyStarted: () => {
+            driverObj.destroy();
+        },
+    });
+    const { destroy } = driverObj;
+    let ended = false;
+    /**
+     * End it. A second call does nothing: driver.js keeps one state for all
+     * its instances, so it would close what has been started since.
+     */
+    driverObj.destroy = () => {
+        if (ended) return;
+        ended = true;
+        currentDriver = null;
+        try {
+            destroy();
+        } finally {
+            onEnd();
+        }
+    };
+    currentDriver = driverObj;
+    return driverObj;
+}
+
+/**
+ * End a driver.js instance, and undo what driver.js did to the page, also
+ * when it failed half way through showing a step. driver.js puts
+ * `driver-active` on `<body>` before it shows the first step, and its
+ * `.driver-active *` rule keeps every click from reaching the sheet for as
+ * long as the class is there.
+ *
+ * @param {object} driverObj - The instance, from createDriver().
+ */
+function abandonDriver(driverObj) {
+    try {
+        driverObj.destroy();
+    } catch {
+        // The classes driver.js added are removed below either way
+    }
+    if (typeof document !== 'undefined' && document.body) {
+        document.body.classList.remove('driver-active', 'driver-fade', 'driver-simple');
+    }
+}
+
+/**
  * The driver.js instance of the last tour started by runTour().
  * driver.js keeps its configuration and state at module level, so starting
  * a second tour replaces the running one instead of running alongside it.
@@ -372,6 +449,14 @@ let activeTourSheetId = null;
  * @type {{objectId: string, refresh: (layout: object) => void}|null}
  */
 let activeTourRefresh = null;
+
+/**
+ * The step preview that is open in the tour editor, also while its actions
+ * run or its tab opens, and the sheet it is on. No tour starts meanwhile.
+ *
+ * @type {{sheetId: string|null, close: () => void}|null}
+ */
+let openedPreview = null;
 
 /**
  * Held by a tour while its first step's actions run, before driver.js shows
@@ -409,19 +494,24 @@ function isSheetOpen(sheetId) {
 }
 
 /**
- * Whether a tour started by runTour() is running, or is running its first
- * step's actions. A start whose sheet has been left doesn't count, and is
- * given up here: what it changed has to be put back before another tour
- * notes what the app looks like.
+ * Whether something else is on screen or about to be: a tour started by
+ * runTour(), also while it runs its first step's actions, or a step preview.
+ * A start or preview whose sheet has been left doesn't count, and is ended
+ * here: what it changed has to be put back before another tour notes what
+ * the app looks like.
  *
  * @param {object} tourConfig - The tour about to be started, for the log message.
  *
- * @returns {boolean} True, after logging that the tour is not started, if another tour is running.
+ * @returns {boolean} True, after logging why the tour is not started, if there is something else.
  */
-function anotherTourRunning(tourConfig) {
+function somethingElseOpen(tourConfig) {
     if (startClaim && !isSheetOpen(startClaim.sheetId)) giveUpStart();
-    if (!startClaim && !activeTour?.isActive()) return false;
-    logger.info(`Not starting tour "${tourConfig.tourName}": another tour is running`);
+    if (openedPreview && !isSheetOpen(openedPreview.sheetId)) openedPreview.close();
+    let reason = '';
+    if (openedPreview) reason = 'a step preview is open';
+    else if (startClaim || activeTour?.isActive()) reason = 'another tour is running';
+    if (!reason) return false;
+    logger.info(`Not starting tour "${tourConfig.tourName}": ${reason}`);
     return true;
 }
 
@@ -435,7 +525,7 @@ function anotherTourRunning(tourConfig) {
  * @returns {boolean} False, after logging why, if the tour is not to be started.
  */
 function canStart(tourConfig, sheetId) {
-    if (anotherTourRunning(tourConfig)) return false;
+    if (somethingElseOpen(tourConfig)) return false;
     if (isSheetOpen(sheetId)) return true;
     logger.info(`Not starting tour "${tourConfig.tourName}": its sheet is no longer open`);
     return false;
@@ -468,7 +558,8 @@ function isInTab(driverStep) {
  *   it the tour's dialogs get no theme, only style.css's fallbacks.
  * @param {() => Promise<object>} [options.getLayout] - Gets the current layout of that object.
  *   Needed, with objectId, for the tour's "Update expressions at each step" setting.
- * @param {(tourConfig: object) => void} [options.onComplete] - Callback when tour finishes.
+ * @param {(tourConfig: object) => void} [options.onComplete] - Called once when the tour ends,
+ *   whichever way. Not called for a tour that is not shown.
  *
  * @returns {Promise<object|null>} Promise resolving to the driver.js instance, or null if no tour is shown.
  */
@@ -485,7 +576,7 @@ export async function runTour(tourConfig, options = {}) {
         onComplete,
     } = options;
 
-    if (anotherTourRunning(tourConfig)) return null;
+    if (somethingElseOpen(tourConfig)) return null;
 
     // The app the tour's actions change. Read once, now: extensionState holds
     // that of the object rendered last, which in a mashup can become another
@@ -759,7 +850,7 @@ export async function runTour(tourConfig, options = {}) {
                 `Tour "${tourConfig.tourName}" could not show step ${index + 1}, so it was closed:`,
                 err
             );
-            abandonTour(driverObj);
+            abandonDriver(driverObj);
         }
     };
 
@@ -919,34 +1010,36 @@ export async function runTour(tourConfig, options = {}) {
          * @returns {Promise<void>} Resolves once the move is made, or given up.
          */
         onPrevClick: () => move(-1),
-        /**
-         * End the tour when the user closes it, or moves past either end.
-         * With this callback, driver.js leaves that to it. It is called
-         * also in the tour's first moments, when onDestroyed isn't.
-         */
-        onDestroyStarted: () => {
-            driverObj.destroy();
-        },
-        /**
-         * Callback invoked when the driver.js tour is destroyed. driver.js
-         * leaves it out until the first step's animation is done, 0.4 s.
-         */
-        onDestroyed: () => {
-            if (startFailed) return;
-            logger.info(`Tour "${tourConfig.tourName}" completed/closed`);
-            // Mark as seen in localStorage, for this sheet or the whole app
-            if (appId && sheetId && tourConfig.tourId) {
-                markTourSeen(
-                    appId,
-                    seenScopeId(tourConfig, sheetId),
-                    tourConfig.tourId,
-                    tourConfig.tourVersion || 1
-                );
-            }
-            if (onComplete) {
-                onComplete(tourConfig);
-            }
-        },
+    };
+
+    /**
+     * Finish the tour, whichever way it ended: put back what it changed, and
+     * remember that the user has seen it. One that driver.js failed to show
+     * always puts back, and doesn't count as seen.
+     */
+    const onEnd = () => {
+        // isActive() is true for any driver.js instance, so a step preview
+        // started later would pass for this tour
+        if (activeTour === driverObj) {
+            activeTour = null;
+            activeTourSheetId = null;
+            activeTourRefresh = null;
+        }
+        if (startFailed || !keepsChanges(tourConfig)) undoLog.putBack();
+        if (startFailed) return;
+        logger.info(`Tour "${tourConfig.tourName}" completed/closed`);
+        // Mark as seen in localStorage, for this sheet or the whole app
+        if (appId && sheetId && tourConfig.tourId) {
+            markTourSeen(
+                appId,
+                seenScopeId(tourConfig, sheetId),
+                tourConfig.tourId,
+                tourConfig.tourVersion || 1
+            );
+        }
+        if (onComplete) {
+            onComplete(tourConfig);
+        }
     };
 
     // The awaits above can take a while on a large sheet. Check again with
@@ -960,17 +1053,7 @@ export async function runTour(tourConfig, options = {}) {
 
     logger.info(`Starting tour "${tourConfig.tourName}" with ${steps.length} steps`);
 
-    const driverObj = driver(driverConfig);
-    const { destroy } = driverObj;
-    /**
-     * End the tour. However it ends, it ends here: the user's ways through
-     * onDestroyStarted, the others through destroyTour() and abandonTour().
-     * A second call finds nothing left to put back.
-     */
-    driverObj.destroy = () => {
-        if (startFailed || !keepsChanges(tourConfig)) undoLog.putBack();
-        destroy();
-    };
+    const driverObj = createDriver(driverConfig, onEnd);
     activeTour = driverObj;
     activeTourSheetId = sheetId || null;
     activeTourRefresh =
@@ -980,62 +1063,95 @@ export async function runTour(tourConfig, options = {}) {
     } catch (err) {
         startFailed = true;
         logger.error(`Tour "${tourConfig.tourName}" could not be shown:`, err);
-        abandonTour(driverObj);
+        abandonDriver(driverObj);
         return null;
     }
     return driverObj;
 }
 
 /**
- * Undo what driver.js did to the page for a tour it failed to show.
- * driver.js puts `driver-active` on `<body>` before it shows the first step,
- * and its `.driver-active *` rule keeps every click from reaching the sheet
- * for as long as the class is there.
+ * Tell that a step preview opens in the tour editor, before it changes or
+ * shows anything. No tour starts until it closes.
  *
- * @param {object} driverObj - The driver.js instance of the tour.
+ * The preview comes in place of what was there: a tour on screen is closed,
+ * and a start under way is given up. Either has to put back what it changed
+ * before the preview's actions note what the app looks like.
+ *
+ * @param {() => void} close - Closes the preview. Called when its sheet has been left.
+ *
+ * @returns {() => void} To call when the preview closes, whichever way.
  */
-function abandonTour(driverObj) {
-    try {
-        driverObj.destroy();
-    } catch {
-        // The classes driver.js added are removed below either way
-    }
-    if (typeof document !== 'undefined' && document.body) {
-        document.body.classList.remove('driver-active', 'driver-fade', 'driver-simple');
-    }
-    if (activeTour === driverObj) {
-        activeTour = null;
-        activeTourSheetId = null;
-        activeTourRefresh = null;
-    }
+export function openPreview(close) {
+    if (startClaim) logger.info('Giving up the start of a tour: a step preview opens');
+    giveUpStart();
+    if (currentDriver) abandonDriver(currentDriver);
+    const preview = { sheetId: getPlatformAdapter().getCurrentSheetId(), close };
+    openedPreview = preview;
+    return () => {
+        if (openedPreview === preview) openedPreview = null;
+    };
 }
 
 /**
  * Highlight a single step for live preview in the editor.
  *
+ * If the step can't be shown, the highlight is closed and nothing of it is
+ * left on the page. The error is thrown, or logged if the step's tab had to
+ * be opened first.
+ *
  * @param {object} step - A single step configuration.
  * @param {string} platformType - Platform type.
  * @param {string} [codePath] - Code-path name for selector lookup.
  * @param {string} [ownerId] - ID of the Onboard.qs object, whose theme the preview gets.
+ * @param {() => void} [onClosed] - Called once when the highlight is closed, whichever way: by
+ *   driver.js, by destroyTour(), or because the step can't be shown. Not called when null is
+ *   returned.
  * @returns {object | null} The driver.js instance, or null if element not found.
  */
-export function highlightStep(step, platformType, codePath, ownerId) {
+export function highlightStep(step, platformType, codePath, ownerId, onClosed) {
     const { popoverClass, onPopoverRender } = getStepDialogSettings(
         step,
         ownerId ? popoverThemeClass(ownerId) : ''
     );
-    // Standalone dialog — no element to highlight
-    if (step.selectorType === 'none') {
-        const driverObj = driver({
-            popoverClass,
-            onPopoverRender,
+    let closed = false;
+    /**
+     * Create the driver.js instance, and tell the caller when it is closed.
+     *
+     * @param {object} [config] - driver.js configuration to add to the dialog's.
+     *
+     * @returns {object} The driver.js instance.
+     */
+    const createHighlight = (config) =>
+        createDriver({ popoverClass, onPopoverRender, ...config }, () => {
+            closed = true;
+            onClosed?.();
         });
-        driverObj.highlight({
-            popover: {
+    /**
+     * Show the step, or close the highlight if that fails.
+     *
+     * @param {object} driverObj - The driver.js instance.
+     * @param {Element} [element] - The step's target, if it has one.
+     */
+    const show = (driverObj, element) => {
+        try {
+            const popover = {
                 title: stripHtml(step.popoverTitle || '(No title)'),
                 description: markdownToHtml(step.popoverDescription || '(No description)'),
-            },
-        });
+            };
+            if (element) {
+                popover.side = step.popoverSide || 'bottom';
+                popover.align = step.popoverAlign || 'center';
+            }
+            driverObj.highlight({ element, popover });
+        } catch (err) {
+            abandonDriver(driverObj);
+            throw err;
+        }
+    };
+    // Standalone dialog — no element to highlight
+    if (step.selectorType === 'none') {
+        const driverObj = createHighlight();
+        show(driverObj);
         return driverObj;
     }
 
@@ -1071,33 +1187,22 @@ export function highlightStep(step, platformType, codePath, ownerId) {
                 `highlightStep: element not found after sync tab switch, ` +
                     `retrying with async wait for ${cssSelector}`
             );
-            const driverObj = driver({
-                popoverClass,
-                stagePadding: 8,
-                stageRadius: 5,
-                onPopoverRender,
-            });
+            const driverObj = createHighlight({ stagePadding: 8, stageRadius: 5 });
 
             // Fire-and-forget: wait for element, then highlight
-            ensureTabVisible(objectId, platformType, codePath).then((el) => {
-                if (el) {
-                    driverObj.highlight({
-                        element: el,
-                        popover: {
-                            title: stripHtml(step.popoverTitle || '(No title)'),
-                            description: markdownToHtml(
-                                step.popoverDescription || '(No description)'
-                            ),
-                            side: step.popoverSide || 'bottom',
-                            align: step.popoverAlign || 'center',
-                        },
-                    });
-                } else {
-                    logger.warn(
-                        `highlightStep: element still not found after async tab switch: ${cssSelector}`
-                    );
-                }
-            });
+            ensureTabVisible(objectId, platformType, codePath)
+                .then((el) => {
+                    // Closed while the tab was opening
+                    if (closed) return;
+                    if (el) {
+                        show(driverObj, el);
+                    } else {
+                        logger.warn(
+                            `highlightStep: element still not found after async tab switch: ${cssSelector}`
+                        );
+                    }
+                })
+                .catch((err) => logger.error('Could not preview the step:', err));
             return driverObj;
         }
 
@@ -1105,35 +1210,19 @@ export function highlightStep(step, platformType, codePath, ownerId) {
         return null;
     }
 
-    const driverObj = driver({
-        popoverClass,
-        stagePadding: 8,
-        stageRadius: 5,
-        onPopoverRender,
-    });
-
-    driverObj.highlight({
-        element,
-        popover: {
-            title: stripHtml(step.popoverTitle || '(No title)'),
-            description: markdownToHtml(step.popoverDescription || '(No description)'),
-            side: step.popoverSide || 'bottom',
-            align: step.popoverAlign || 'center',
-        },
-    });
-
+    const driverObj = createHighlight({ stagePadding: 8, stageRadius: 5 });
+    show(driverObj, element);
     return driverObj;
 }
 
 /**
- * Destroy any active driver.js instance.
+ * Close a tour or a highlight. One that has already ended is left alone, and
+ * a highlight still waiting for its tab to open is never shown.
  *
- * @param {object} driverObj - A driver.js instance.
+ * @param {object} driverObj - The driver.js instance from runTour() or highlightStep().
  */
 export function destroyTour(driverObj) {
-    if (driverObj && driverObj.isActive()) {
-        driverObj.destroy();
-    }
+    driverObj?.destroy();
 }
 
 /**
@@ -1150,7 +1239,8 @@ export function cancelStart(sheetId) {
 /**
  * Close the running tour if it was started on the given sheet, and give up a
  * start under way there, so the actions it has left are not run. Either way,
- * what the tour changed is put back, unless it keeps its changes.
+ * what the tour changed is put back, unless it keeps its changes. A step
+ * preview on that sheet is closed too.
  *
  * Called once the user has left that sheet. The tour overlay blocks most
  * clicks, but a step can leave a button or link that goes to another sheet
@@ -1161,6 +1251,7 @@ export function cancelStart(sheetId) {
  */
 export function closeTourForSheet(sheetId) {
     cancelStart(sheetId);
+    if (sheetId && openedPreview?.sheetId === sheetId) openedPreview.close();
     if (!sheetId || activeTourSheetId !== sheetId || !activeTour?.isActive()) return;
     logger.info(`Closing the running tour: its sheet ${sheetId} is no longer open`);
     destroyTour(activeTour);
