@@ -74,6 +74,7 @@ export async function buildTabContainerMap(app, adapter) {
         }
 
         const tabMap = {};
+        let allRead = true;
 
         /**
          * Recursively inspect an object and its children for tab containers.
@@ -106,6 +107,7 @@ export async function buildTabContainerMap(app, adapter) {
                 }
             } catch (_) {
                 // Skip objects we can't inspect (e.g. missing permissions)
+                allRead = false;
             }
         }
 
@@ -113,7 +115,12 @@ export async function buildTabContainerMap(app, adapter) {
             await inspectObject(id);
         }
 
-        extensionState.tabContainerMap = tabMap;
+        // This runs again whenever the object's layout changes, also during a
+        // tour. A tab container that couldn't be read this time keeps what an
+        // earlier look found
+        extensionState.tabContainerMap = allRead
+            ? tabMap
+            : { ...extensionState.tabContainerMap, ...tabMap };
         if (Object.keys(tabMap).length > 0) {
             logger.debug(
                 'Tab container metadata built for',

@@ -121,6 +121,20 @@ test("an object that can't be read is skipped, and the others are found", async 
     assert.deepEqual(tabs.extensionState.tabContainerMap, FOUND);
 });
 
+test('a tab container that is dropped twice keeps what an earlier look found', async () => {
+    await tabs.buildTabContainerMap(sheetApp([]), adapter);
+    for (const id of ['box', 'tabs']) {
+        await tabs.buildTabContainerMap(sheetApp([id, id]), adapter);
+        assert.deepEqual(tabs.extensionState.tabContainerMap, FOUND);
+    }
+});
+
+test('a tab that is gone from the sheet is forgotten', async () => {
+    tabs.extensionState.tabContainerMap = { old: { containerId: 'x', tabCId: 'y', tabLabel: '' } };
+    await tabs.buildTabContainerMap(sheetApp([]), adapter);
+    assert.deepEqual(tabs.extensionState.tabContainerMap, FOUND);
+});
+
 // ---------------------------------------------------------------------------
 // Opening a tab
 // ---------------------------------------------------------------------------
