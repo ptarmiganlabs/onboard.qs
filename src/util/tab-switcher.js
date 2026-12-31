@@ -22,6 +22,27 @@ import { extensionState } from './extension-state';
 import { getSelectors } from '../platform/selectors';
 
 /**
+ * Get an object's layout. The engine drops a call it is working on when a
+ * variable is set or a selection made meanwhile, so one more try.
+ *
+ * @param {object} app - The Enigma app handle.
+ * @param {string} id - The object's ID.
+ * @returns {Promise<object>} The layout. Rejects if it can't be read.
+ */
+function readLayout(app, id) {
+    /**
+     * Ask the engine for it.
+     *
+     * @returns {Promise<object>} The layout.
+     */
+    const read = async () => {
+        const objHandle = await app.getObject(id);
+        return objHandle.getLayout();
+    };
+    return read().catch(read);
+}
+
+/**
  * Scan sheet objects for tab containers and populate
  * `extensionState.tabContainerMap`.
  *
@@ -39,8 +60,7 @@ export async function buildTabContainerMap(app, adapter) {
     if (!sheetId) return;
 
     try {
-        const sheetObj = await app.getObject(sheetId);
-        const sheetLayout = await sheetObj.getLayout();
+        const sheetLayout = await readLayout(app, sheetId);
         const sheetObjectIds = (sheetLayout.cells || []).map((c) => c.name);
 
         // Also include direct children from qChildList (e.g. objects
@@ -62,8 +82,7 @@ export async function buildTabContainerMap(app, adapter) {
          */
         async function inspectObject(id) {
             try {
-                const objHandle = await app.getObject(id);
-                const layout = await objHandle.getLayout();
+                const layout = await readLayout(app, id);
                 if (layout.qInfo?.qType === 'sn-tabbed-container' && layout.qChildList?.qItems) {
                     layout.qChildList.qItems.forEach((item) => {
                         if (item.qData?.childRefId) {
