@@ -252,12 +252,15 @@ function areTabsDrawn(tabs) {
  * tab if the open one is gone. A click on a tab before that is lost, and can
  * leave the container in a state where its tabs don't react to clicks at all.
  *
- * The engine handles calls in the order they come, so the layout asked for
- * here has the conditions' new results. If the tab bar matches them already,
- * and is the same as before the layout was asked for, there is nothing to
- * wait for. If it changed meanwhile, Sense was the faster one, and has only
- * just redrawn it. If the layout can't be read, or the container is set to
- * show its tabs in another way than as buttons, a short pause has to do.
+ * To be called when the engine has answered the change. Until then the Sense
+ * client can give the container's layout from a copy of its own, with the
+ * conditions' old results, and the tab bar matches those.
+ *
+ * If the tab bar matches the layout already, and is the same as before the
+ * layout was asked for, there is nothing to wait for. If it changed meanwhile,
+ * Sense was the faster one, and has only just redrawn it. If the layout can't
+ * be read, or the container is set to show its tabs in another way than as
+ * buttons, a short pause has to do.
  *
  * @param {object} app - The Enigma app handle.
  * @param {string} containerId - The tab container's object ID.
@@ -321,8 +324,9 @@ async function waitForTabs(app, containerId, selectors, isWanted) {
  * @param {string} [codePath] - Code-path name for selector lookup (default: 'default').
  * @param {object} [options] - Options.
  * @param {object|null} [options.changedApp] - The Enigma app handle, if something in the app was
- *     changed just now. That can show or hide tabs with a show condition, so the container is first
- *     given time to redraw them, and a tab whose button isn't on the page yet is waited for.
+ *     changed just now, and the engine has answered that. It can show or hide tabs with a show
+ *     condition, so the container is first given time to redraw them, and a tab whose button isn't
+ *     on the page yet is waited for.
  * @param {() => boolean} [options.isWanted] - Whether the tab is still to be opened after that wait.
  * @returns {Promise<Element|null>} The child object's DOM element after
  *     the tab switch (or null if not found / not in a tab container).

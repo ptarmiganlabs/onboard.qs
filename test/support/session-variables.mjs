@@ -10,6 +10,12 @@
  * - The layout shows the value in use. getProperties() keeps the definition,
  *   and getRawContent() the last text set, also after Sense's Back button.
  *
+ * And as measured in the Sense client: a formula has the new value as soon as
+ * the engine has the set, but the client gives the layouts of objects from a
+ * copy of its own until the engine has answered that set. A test says what an
+ * object's layout is with `clientLayout()`, and how long the answer takes with
+ * `answerState`.
+ *
  * Self-contained, because the browser tests send it to a page as text.
  *
  * @param {object} app - The fake app. Its `variables` are the app's own.
@@ -17,13 +23,33 @@
  *   each set, as `vName=text` with `|` for the separator.
  *
  * @returns {object} The same app, with `session` (the session variables by name), `fields`,
- *   `read(name)` and `back()`.
+ *   `read(name)`, `back()`, `clientLayout(id, read)` and `answerState()`.
  */
 export function addSessionVariables(app, log) {
     const { checkExpression, getVariableByName } = app;
     app.session = {};
     app.fields = [];
     app.history = [];
+    app.answerState = async () => {};
+    const readers = new Map();
+    const copies = new Map();
+    let unanswered = 0;
+
+    /**
+     * What the Sense client gives for the layout of an object. The first call
+     * tells of the object, so it comes before the first set.
+     *
+     * @param {string} id - The object.
+     * @param {() => object} read - Gives the layout as the engine has it now.
+     * @returns {object} That, or the copy from before the sets that aren't answered yet.
+     */
+    app.clientLayout = (id, read) => {
+        readers.set(id, read);
+        return unanswered > 0 && copies.has(id) ? copies.get(id) : read();
+    };
+
+    /** Copy the layouts as they are now. */
+    const copyLayouts = () => readers.forEach((read, id) => copies.set(id, read()));
 
     /**
      * What a session variable gives, for the kinds of formula Onboard.qs uses.
@@ -51,9 +77,17 @@ export function addSessionVariables(app, log) {
         getRawContent: async () => app.session[name].raw,
         getLayout: async () => ({ qText: app.read(name) }),
         setStringValue: async (text) => {
+            if (unanswered === 0) copyLayouts();
+            unanswered += 1;
             app.history.push({ name, before: app.session[name].value });
             Object.assign(app.session[name], { value: text, raw: text });
             log(`${name}=${text.replaceAll('\u001f', '|')}`);
+            try {
+                await app.answerState(name);
+            } finally {
+                unanswered -= 1;
+                copyLayouts();
+            }
         },
     });
 

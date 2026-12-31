@@ -47,7 +47,10 @@ function newApp() {
     apps += 1;
     made.id = `app${apps}`;
     made.sets = { push: (entry) => log.push(entry) };
-    return addSessionVariables(made, (entry) => log.push(entry));
+    addSessionVariables(made, (entry) => log.push(entry));
+    // Nothing that is asked for right after a set is asked for after its answer
+    made.answerState = settle;
+    return made;
 }
 
 beforeEach(() => {
@@ -695,11 +698,13 @@ async function startFollowing() {
         ),
     });
     const layout = () => ({ qInfo: { qId: 'obj1' }, tours: [tour()] });
+    const getLayout = async () => app.clientLayout('obj1', layout);
+    await getLayout();
     await runner.runTour(tour(), {
         appId: app.id,
         sheetId: 'sheet1',
         objectId: 'obj1',
-        getLayout: async () => layout(),
+        getLayout,
     });
     return { layout };
 }
@@ -743,6 +748,124 @@ for (const [name, setting, asked] of [
         await runner.clickNext();
         assert.deepEqual(titles(), ['One', 'Chart']);
         assert.equal(layouts, asked);
+    });
+}
+
+/**
+ * Put a chart in the app whose layout says which step it was calculated for.
+ *
+ * @returns {string[]} Gets the step index of each layout that is asked for.
+ */
+function addChart() {
+    const read = () => app.read('vOnboardStepIndex');
+    app.clientLayout('chart1', read);
+    const calculated = [];
+    app.getObject = async (id) => ({
+        getLayout: async () => calculated.push(app.clientLayout(id, read)),
+    });
+    return calculated;
+}
+
+test('a chart that is waited for has been calculated for the step, in a tour and in a preview', async () => {
+    await renderAndSettle();
+    const calculated = addChart();
+    await start([step('One'), chartStep]);
+    await runner.clickNext();
+    assert.deepEqual(calculated, ['2']);
+    await runner.clickNext();
+    await settle();
+
+    calculated.length = 0;
+    const tourState = runner.openTourState(app, 'obj1');
+    await runner.prepareStepPreview(chartStep, {
+        app,
+        platformType: 'client-managed',
+        isWanted: () => true,
+        label: 'Preview',
+        note: () => {},
+        tourState,
+        position: { index: 5, count: 9, id: 't1', name: 'Demo' },
+    });
+    assert.deepEqual(calculated, ['5']);
+});
+
+test('the actions of a step do not wait for the answer to its state', async () => {
+    await renderAndSettle();
+    await start([step('One'), step('Two', [set('vYear', '1')])]);
+    const answering = hold(app, 'answerState');
+    log.length = 0;
+    const moving = runner.clickNext();
+    await answering.called;
+    await settle();
+    assert.deepEqual(log, ['vOnboardState=2|2|t1|Demo', 'vYear=1']);
+    assert.deepEqual(titles(), ['One']);
+    answering.release();
+    await moving;
+    assert.deepEqual(titles(), ['One', 'Two']);
+});
+
+test('a state that the engine refuses to set does not stop the tour', async () => {
+    await renderAndSettle();
+    app.answerState = async () => {
+        throw new Error('Access denied');
+    };
+    await start([step('One'), step('Two')]);
+    await runner.clickNext();
+    await runner.clickNext();
+    await settle();
+    assert.deepEqual(titles(), ['One', 'Two', 'destroyed']);
+    assert.deepEqual(
+        runner.logger.warnings.map((warning) => warning.split(':')[0]),
+        Array(3).fill('Could not set the tour state variable "vOnboardState"')
+    );
+});
+
+test('a state that is never answered holds a step up for 5 seconds', async (t) => {
+    await renderAndSettle();
+    await start([step('One'), step('Two')]);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    app.answerState = () => new Promise(() => {});
+    const moving = runner.clickNext();
+    await settle();
+    t.mock.timers.tick(4999);
+    await settle();
+    assert.deepEqual(titles(), ['One']);
+    t.mock.timers.tick(1);
+    await moving;
+    assert.deepEqual(titles(), ['One', 'Two']);
+    assert.equal(runner.logger.warnings.length, 1);
+    assert.match(runner.logger.warnings[0], /goes on/);
+});
+
+for (const [name, steps] of [
+    ['at its first step', [chartStep]],
+    ['on the way to the next step', [step('One'), chartStep]],
+]) {
+    test(`a tour closed while its state is being set asks for no layout, ${name}`, async () => {
+        await renderAndSettle();
+        const asked = addChart();
+        const tour = { tourId: 't1', tourName: 'Demo', steps, reevaluateEachStep: true };
+        const getLayout = async () => {
+            asked.push('tour');
+            return { tours: [tour] };
+        };
+        const begin = () => start(steps, { reevaluateEachStep: true }, { getLayout });
+        if (steps.length > 1) await begin();
+        const answering = hold(app, 'answerState');
+        const moving = steps.length > 1 ? runner.clickNext() : begin();
+        await answering.called;
+        await settle();
+        asked.length = 0;
+        runner.closeTourForSheet('sheet1');
+        answering.release();
+        await moving;
+        await settle();
+        // The set that goes back to idle
+        answering.release();
+        await settle();
+        assert.deepEqual(asked, []);
+        assert.deepEqual(titles(), steps.length > 1 ? ['One', 'destroyed'] : []);
+        assert.deepEqual(published(), IDLE);
     });
 }
 

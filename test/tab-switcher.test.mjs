@@ -266,6 +266,22 @@ test('a tab that shows up once nobody wants it any more is not opened', async (t
     assert.equal(clicks, 0);
 });
 
+test('a target that is still on the page, in a tab about to go, does not count', async (t) => {
+    t.mock.timers.enable(TIMERS);
+    showOther('t0');
+    showOther('t1', 'true');
+    page[CHART] = { id: 'chart' };
+    let found;
+    open({ changedApp: changedApp({ t0: '', t1: 0 }) }).then((element) => (found = element));
+    await pass(t, 50);
+    assert.equal(found, undefined);
+    delete page[TAB];
+    delete page[CHART];
+    showOther('t0', 'true');
+    await pass(t, 2100);
+    assert.equal(found, null);
+});
+
 /** Put the target's own button on the page, as one that isn't open. */
 function showClosedTab() {
     showTab();

@@ -176,7 +176,7 @@ sequenceDiagram
             TR->>TR: buildDriverSteps(current tour), find the step to move to
         end
         opt The object publishes its tours' state
-            TR->>QE: setStringValue() of the state variable, not waited for
+            TR->>QE: setStringValue() of the state variable, without waiting
         end
         opt The step has actions, and they are not in effect already
             loop Each action, in order
@@ -185,6 +185,9 @@ sequenceDiagram
                 TR->>TR: Note the old value in the undo log
                 TR->>QE: setStringValue()
             end
+        end
+        opt The step was published
+            QE-->>TR: Answer to the set of the state variable
         end
         opt reevaluateEachStep is on, and something was published or set
             TR->>QE: getLayout() again, for the step's new text
@@ -330,7 +333,7 @@ With `tourState.publish` on, an Onboard.qs object publishes the running tour in 
 - **One publisher per app object and prefix.** Objects with the same prefix share it. It isn't kept by app ID, so a new connection to the same app starts afresh.
 - **After a page refresh** the session, and so the state, can still be there. The first object that loads sets it to idle, if it isn't and no tour has published since. It waits for `extensionState.tabContainerMapReady`, because a set makes the engine drop the layout calls it is working on. For the same reason `buildTabContainerMap()` tries each of its calls once more, and keeps what it found earlier if an object can't be read after that.
 
-**When it is set.** `prepareStep()` publishes the step first, before its actions and before the tour is read again, so both see the new state. The set isn't waited for: the engine handles calls in the order they come. `prepareStepPreview()` does the same for the editor's preview.
+**When it is set.** `prepareStep()` publishes the step first, before its actions and before the tour is read again, so both see the new state. The engine handles calls in the order they come, so the actions don't wait for the set. What comes after them does: `answered()` waits for the engine's answer, for up to `ANSWER_TIMEOUT_MS` (5 seconds). Until then the Sense client gives the layout of an object from a copy of its own, and that is the old one, for the step's text, the target and the tab container alike. A set that fails is logged, and the step is shown. `prepareStepPreview()` does the same for the editor's preview.
 
 - **The values can't loop.** Index and count are the step's place in `tour.steps`, not what the show conditions leave, and a new layout never publishes anything.
 - **The target may have to appear first.** Its show condition can depend on the state just published. So `prepareStep()` waits up to 2 seconds for a target that isn't on the page, and `ensureTabVisible()` for a tab container to [redraw its tabs](#tab-switching-flow). After either wait, a tour with `reevaluateEachStep` on is read once more. `waitForRedraw` works without actions too.
@@ -481,7 +484,7 @@ flowchart TD
     J -- No --> L[Timeout — step may show centered]
 ```
 
-**Waiting for the tabs.** A tab can have a show condition, and a step can change its result: by the [state it publishes](#tour-state-variables), by its [actions](#step-actions), or because Previous put something back. Sense then redraws the tab bar about 100 ms later, and opens the first tab if the open one is gone. A click made before that is lost, and can leave the container in a state where its tabs don't react to clicks. So when something changed just now, `ensureTabVisible()` first reads the container's layout, which has the new results of the conditions in `objects[].condition`. The click waits until the tab buttons match them and one tab is open, plus 100 ms. If they match by the time the layout is there, the click comes at once, or after the 100 ms if any of them changed in the meantime. If the layout can't be read, or the container shows its tabs without buttons, it waits 200 ms instead.
+**Waiting for the tabs.** A tab can have a show condition, and a step can change its result: by the [state it publishes](#tour-state-variables), by its [actions](#step-actions), or because Previous put something back. Sense then redraws the tab bar about 100 ms later. If the open tab is gone, none is open for about 50 ms, and then the first one is. A click made before that is lost, and can leave the container in a state where its tabs don't react to clicks. So when something changed just now, `ensureTabVisible()` first reads the container's layout, which has the results of the conditions in `objects[].condition`. The caller has waited for the engine's answer to the change by then, because the Sense client gives the old results until it has that. The click waits until the tab buttons match them and one tab is open, plus 100 ms. If they match by the time the layout is there, the click comes at once, or after the 100 ms if any of them changed in the meantime. If the layout can't be read, or the container shows its tabs without buttons, it waits 200 ms instead.
 
 ### Key functions
 

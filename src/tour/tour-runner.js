@@ -788,11 +788,11 @@ export async function runTour(tourConfig, options = {}) {
 
     /**
      * Get the sheet ready for a step: publish it, run its actions, unless
-     * what they did is still in effect, read the tour again if it updates its
-     * expressions at each step, switch to the step's tab, and wait for its
-     * object to redraw if the step asks for that, or to appear if it has been
-     * published. The tour is then read once more, because either wait can take
-     * seconds.
+     * what they did is still in effect, wait until the engine has answered,
+     * read the tour again if it updates its expressions at each step, switch
+     * to the step's tab, and wait for its object to redraw if the step asks
+     * for that, or to appear if it has been published. The tour is then read
+     * once more, because either wait can take seconds.
      *
      * @param {{tour: object, steps: Array<object>, index: number}} plan - The step to show, and the
      *   tour and steps it is in.
@@ -812,6 +812,11 @@ export async function runTour(tourConfig, options = {}) {
         let ran = false;
         if (stepActions(step).length > 0 && !inEffect.has(configIndex)) {
             ran = await runActions(step, configIndex, isWanted);
+            if (!isWanted()) return next;
+        }
+        if (published) {
+            // Everything below reads layouts, which are the old ones until then
+            await tourState.answered();
             if (!isWanted()) return next;
         }
         if ((ran || published) && reevaluateEachStep) {

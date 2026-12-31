@@ -55,6 +55,15 @@ const VALID_PREFIX = /^[\p{L}_][\p{L}\p{M}\p{N}_]*$/u;
 export const READY_TIMEOUT_MS = 5000;
 
 /**
+ * How long a step waits for the engine's answer to the set of its state. It
+ * normally takes less than 0.1 seconds, but the answer can come late behind a
+ * chart that is slow to calculate.
+ *
+ * @type {number}
+ */
+export const ANSWER_TIMEOUT_MS = 5000;
+
+/**
  * How long the setting must have been left alone in edit mode before the
  * variables are created. Otherwise each stage of a prefix being typed could
  * give the app six more, and empty the user's Back history again.
@@ -356,7 +365,7 @@ const owners = new Map();
  * @param {object} app - The app.
  * @param {string} prefix - A valid prefix.
  *
- * @returns {{key: string, prepare: () => Promise<void>, isUsable: () => boolean, set: (text: string) => void, clear: () => void}}
+ * @returns {{key: string, prepare: () => Promise<void>, isUsable: () => boolean, set: (text: string) => void, clear: () => void, answered: () => Promise<void>}}
  *   The publisher. It does nothing in the app until prepare() is called.
  */
 function createPublisher(app, prefix) {
@@ -368,17 +377,22 @@ function createPublisher(app, prefix) {
     // The attempt to get them that is under way, or the last one there will be
     let preparing = null;
     let reported = false;
+    // The last set, resolved once the engine has answered it. Never rejects
+    let sending = Promise.resolve();
 
     /**
      * Ask the engine to set the state, without waiting for its answer. It
-     * handles calls in the order they come, so whatever is asked for after
-     * this sees the new state.
+     * handles calls in the order they come, so what it calculates after this
+     * uses the new state. The Sense client gives an object's layout from a
+     * copy of its own, though, and that is the old one until the engine has
+     * answered: see answered().
      *
      * @param {string} text - The state text.
      */
     const send = (text) => {
-        Promise.resolve(variable.setStringValue(text)).catch((err) =>
-            logger.warn(`Could not set the tour state variable "${prefix}State":`, err)
+        sending = Promise.resolve(variable.setStringValue(text)).then(
+            () => {},
+            (err) => logger.warn(`Could not set the tour state variable "${prefix}State":`, err)
         );
     };
 
@@ -475,6 +489,14 @@ function createPublisher(app, prefix) {
             // They are created with idle values
             else waiting = null;
         },
+
+        /**
+         * Wait for the engine's answer to the last set. If there are no
+         * variables yet, nothing has been set.
+         *
+         * @returns {Promise<void>} Resolves then, also if it refused. Never rejects.
+         */
+        answered: () => sending,
     };
 }
 
@@ -607,7 +629,7 @@ export function publishesTourState(app, objectId, setting) {
  * @param {string|null|undefined} objectId - ID of the Onboard.qs object it belongs to.
  * @param {object} [setting] - The object's `tourState`, used if the object hasn't been rendered.
  *
- * @returns {{ready: () => Promise<void>, publish: (step: PublishedStep) => boolean, end: () => void}|null}
+ * @returns {{ready: () => Promise<void>, publish: (step: PublishedStep) => boolean, answered: () => Promise<void>, end: () => void}|null}
  *   Null if the object doesn't publish.
  */
 export function openTourState(app, objectId, setting) {
@@ -641,6 +663,18 @@ export function openTourState(app, objectId, setting) {
             publisher.set(stateText(step));
             return true;
         },
+
+        /**
+         * Wait until the engine has answered what publish() sent, up to
+         * ANSWER_TIMEOUT_MS. Before that, the Sense client can still give the
+         * layouts from before it.
+         *
+         * @returns {Promise<void>} Resolves then, or when the time is up. Never rejects.
+         */
+        answered: () =>
+            withTimeout(publisher.answered, ANSWER_TIMEOUT_MS).catch(() =>
+                logger.warn('The tour goes on without an answer from Qlik about its state')
+            ),
 
         /**
          * Go back to idle, unless something else has published since, or this

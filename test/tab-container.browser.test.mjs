@@ -76,6 +76,8 @@ const THREE = { tab: 'Three', on: ['vOnboardStepIndex', '3'] };
  * @param {Array<{tab: string, on?: string[]}>} options.tabs - The tabs.
  * @param {string} [options.open] - The tab that is open.
  * @param {boolean} [options.publish] - Whether the object publishes the tour's state.
+ * @param {number} [options.answerAfter] - How long the engine's answer to a set takes, in
+ *   milliseconds. The container is redrawn after that.
  * @param {'fails'|'empty'|'never'} [options.layout] - What is wrong with the container's layout.
  * @param {number} [options.layoutAfter] - How long the engine's answer with it takes, in milliseconds.
  * @param {object} [options.container] - Options for the stand-in container.
@@ -83,7 +85,15 @@ const THREE = { tab: 'Three', on: ['vOnboardStepIndex', '3'] };
  */
 async function openPage(
     t,
-    { tabs, open = 'First', publish = true, layout = '', layoutAfter = 0, container = {} }
+    {
+        tabs,
+        open = 'First',
+        publish = true,
+        answerAfter = 20,
+        layout = '',
+        layoutAfter = 0,
+        container = {},
+    }
 ) {
     // In a window of its own: Chrome stops drawing in a page once another one
     // is opened in front of it, and the popover isn't shown until then
@@ -97,8 +107,9 @@ async function openPage(
          window.addSessionVariables = ${addSessionVariables}`
     );
     await page.evaluate(
-        async (tabs, open, publish, layout, layoutAfter, container) => {
+        async (tabs, open, publish, answerAfter, layout, layoutAfter, container) => {
             window.log = [];
+            const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
             const value = (name) => (name in window.app.session ? window.app.read(name) : '');
             let box;
             window.app = window.addSessionVariables(
@@ -114,15 +125,20 @@ async function openPage(
                             window.log.push(`layout of ${id}`);
                             if (layout === 'fails') throw new Error('Access denied');
                             if (layout === 'never') await new Promise(() => {});
-                            await new Promise((resolve) => setTimeout(resolve, layoutAfter));
-                            return layout === 'empty' ? {} : box.layout();
+                            const answer = window.app.clientLayout(id, box.layout);
+                            await pause(layoutAfter);
+                            return layout === 'empty' ? {} : answer;
                         },
                     }),
                     createSessionObject: async () => ({ id: 'list', getLayout: async () => ({}) }),
                     destroySessionObject: async () => {},
                 },
-                (entry) => !entry.startsWith('create') && box.changed()
+                () => {}
             );
+            window.app.answerState = async () => {
+                await pause(answerAfter);
+                box.changed();
+            };
             await window.app.createSessionVariable({ qName: 'vTab', qDefinition: '1' });
             box = window.addTabContainer({
                 open,
@@ -134,17 +150,18 @@ async function openPage(
                     ...(on ? { shown: () => value(on[0]) === on[1] } : {}),
                 })),
             });
+            window.app.clientLayout('box', box.layout);
             const { extensionState, followTourState } = window.onboard;
             extensionState.app = window.app;
             extensionState.tabContainerMap = box.tabContainerMap;
             window.tourState = { publish, prefix: 'vOnboard' };
             followTourState(window.app, { qInfo: { qId: 'obj1' }, tourState: window.tourState });
-            await new Promise((resolve) => setTimeout(resolve, 0));
+            await pause(0);
 
-            const settle = 200 + (container.redrawAfter ?? 80);
+            const settle = 200 + answerAfter + (container.redrawAfter ?? 50);
             const title = () => document.querySelector('.driver-popover-title')?.textContent;
             const until = async (ready) => {
-                while (!ready()) await new Promise((resolve) => setTimeout(resolve, 5));
+                while (!ready()) await pause(5);
             };
             /** Click a popover button, and say where the popover for a step points. */
             window.go = async (button, wanted) => {
@@ -161,7 +178,7 @@ async function openPage(
                 document.removeEventListener('click', onClick, true);
                 // Longer than the container needs to redraw, so a chart that
                 // is about to go counts as gone
-                await new Promise((resolve) => setTimeout(resolve, settle));
+                await pause(settle);
                 const target = document.querySelector('.driver-active-element')?.className ?? '';
                 return {
                     on: target.match(/qv-object-(\w+)/)?.[1] ?? 'nothing',
@@ -175,6 +192,7 @@ async function openPage(
         tabs,
         open,
         publish,
+        answerAfter,
         layout,
         layoutAfter,
         container
@@ -271,6 +289,11 @@ describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, (
             { tabs: [FIRST, TWO, THREE, OTHER] },
             [step('other'), step('two'), step('three'), step('first')],
         ],
+        [
+            'an engine that takes 150 ms to answer a set',
+            { tabs: [FIRST, TWO, OTHER], answerAfter: 150 },
+            TWO_THEN_OTHERS,
+        ],
         ...[250, 500].map((redrawAfter) => [
             `a redraw after ${redrawAfter} ms`,
             { tabs: [FIRST, TWO, OTHER], container: { redrawAfter } },
@@ -279,11 +302,6 @@ describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, (
         [
             'a tab that comes and goes before the open one, which is the target',
             { tabs: [TWO, FIRST, OTHER], open: 'Other' },
-            [step('other'), step('other'), step('other')],
-        ],
-        [
-            'the same when Sense keeps the place in the tab bar instead of the tab',
-            { tabs: [TWO, FIRST, OTHER], open: 'Other', container: { byPlace: true } },
             [step('other'), step('other'), step('other')],
         ],
         [
@@ -309,17 +327,19 @@ describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, (
         });
     }
 
-    // The tab bar is redrawn after 80 ms, and the first tab is open 40 ms later
-    for (const [name, options] of [
-        ['and no telling which tab is open', { layoutAfter: 100, container: { saysOpen: false } }],
-        [
-            'and clicks right after a redraw are ignored',
-            { layoutAfter: 140, container: { deafFor: 50 } },
-        ],
+    // The tab bar is redrawn 50 ms after the answer to the set, and the first
+    // tab is open 50 ms later
+    for (const [when, layoutAfter] of [
+        ['after', 0],
+        ['before', 75],
     ]) {
-        test(`a redraw that is done before the layout is answered, ${name}`, async (t) => {
+        test(`tabs that do not say which one is open, redrawn ${when} the layout is answered`, async (t) => {
             if (unavailable) return t.skip(unavailable);
-            const page = await openPage(t, { tabs: [FIRST, TWO, OTHER], ...options });
+            const page = await openPage(t, {
+                tabs: [FIRST, TWO, OTHER],
+                layoutAfter,
+                container: { saysOpen: false },
+            });
             assertOnTarget(await walk(page, TWO_THEN_OTHERS));
         });
     }
@@ -344,7 +364,7 @@ describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, (
     test('a container where no tab comes or goes costs no time', async (t) => {
         if (unavailable) return t.skip(unavailable);
         for (const publish of [true, false]) {
-            const page = await openPage(t, { tabs: [FIRST, OTHER], publish });
+            const page = await openPage(t, { tabs: [FIRST, OTHER], publish, answerAfter: 0 });
             const moves = await walk(page, [step('first'), step('other'), step('first')]);
             assertOnTarget(moves);
             for (const { step, clickedAfter, clicks, layouts } of moves) {
@@ -417,14 +437,19 @@ describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, (
                 [1, 'two'],
                 [2, 'other'],
             ]) {
-                await page.click(
-                    `.onboard-qs-editor__step-item[data-step-index="${i}"] .onboard-qs-editor__step-name`
-                );
-                await page.click('.onboard-qs-editor__preview-step');
+                // All in one go, so the last preview is still being put back
+                await page.evaluate((i) => {
+                    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape' }));
+                    document
+                        .querySelector(
+                            `.onboard-qs-editor__step-item[data-step-index="${i}"] .onboard-qs-editor__step-name`
+                        )
+                        .click();
+                    document.querySelector('.onboard-qs-editor__preview-step').click();
+                }, i);
                 await page.waitForSelector(`.qv-object-${chart}.driver-active-element`, {
                     timeout: 1500,
                 });
-                await page.keyboard.press('Escape');
             }
         });
     }

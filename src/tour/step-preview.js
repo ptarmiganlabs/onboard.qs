@@ -11,8 +11,8 @@ import { waitForRedraw, waitForTarget } from './wait-for-redraw';
 
 /**
  * Do for a preview what a tour does before it shows a step: publish the
- * step's state, run its actions, and wait for its target, or for that to
- * redraw if the step asks for it.
+ * step's state, run its actions, wait until the engine has answered, and
+ * then for the step's target, or for that to redraw if the step asks for it.
  *
  * @param {object} step - The step as it is in the editor, saved or not.
  * @param {object} context - What the preview runs in.
@@ -39,6 +39,8 @@ export async function prepareStepPreview(
         published = tourState.publish(position);
     }
     const ran = await runStepActions(step, { app, isWanted, label, note });
+    // Everything below reads layouts, which are the old ones until then
+    if (published) await tourState.answered();
     if ((!ran && !published) || !isWanted()) return;
 
     const objectId = targetsObject(step) ? step.targetObjectId : '';
