@@ -380,6 +380,36 @@ test('adding and deleting an action leaves the redraw option as the author set i
     }
 });
 
+/**
+ * Open another step in the editor, and then the second one again.
+ *
+ * @returns {Promise<void>} Resolves once its details are shown.
+ */
+async function leaveStepAndReturn() {
+    for (const index of [0, 1]) {
+        await page.click(
+            `.onboard-qs-editor__step-item[data-step-index="${index}"] .onboard-qs-editor__step-name`
+        );
+    }
+}
+
+test('so it does when another step was opened in between', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    for (const authorWantsIt of [false, true]) {
+        await openEditor();
+        await page.click(ADD);
+        if (authorWantsIt) {
+            await page.click(WAIT);
+            await page.click(WAIT);
+        }
+        await leaveStepAndReturn();
+        assert.equal(await page.$eval(WAIT, (box) => box.checked), true);
+        await page.click(DELETE);
+        assert.equal(await page.$eval(WAIT, (box) => box.checked), authorWantsIt);
+        assert.equal((await savedStep()).waitForRedraw, authorWantsIt || undefined);
+    }
+});
+
 for (const inTab of [false, true]) {
     test(`a preview shows a chart${inTab ? ' in a tab' : ''} that is on its step only`, async (t) => {
         if (unavailable) return t.skip(unavailable);

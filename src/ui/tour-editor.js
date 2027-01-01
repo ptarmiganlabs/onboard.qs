@@ -1354,6 +1354,15 @@ function buildStepActionsHtml(step, publishes) {
 }
 
 /**
+ * The steps for which adding an action turned "Wait for the target object" on,
+ * rather than the author. Kept by step, because the section is bound again
+ * each time another step has been open.
+ *
+ * @type {WeakSet<object>}
+ */
+const waitTurnedOn = new WeakSet();
+
+/**
  * Keep the Step actions section and the step it edits in step. Adding,
  * moving and deleting an action renders only this section again, so the panel
  * keeps its scroll position.
@@ -1365,8 +1374,6 @@ function buildStepActionsHtml(step, publishes) {
 function bindStepActions(overlay, step, publishes) {
     const section = overlay.querySelector('.onboard-qs-editor__actions');
     if (!section) return;
-    // Whether adding an action turned "Wait for the target object" on
-    let turnedOnHere = false;
 
     /**
      * Find the row a control belongs to.
@@ -1406,7 +1413,7 @@ function bindStepActions(overlay, step, publishes) {
 
     section.addEventListener('change', (e) => {
         if (e.target.matches('.onboard-qs-editor__step-wait-redraw')) {
-            turnedOnHere = false;
+            waitTurnedOn.delete(step);
             if (e.target.checked) step.waitForRedraw = true;
             else delete step.waitForRedraw;
         } else if (e.target.matches('.onboard-qs-editor__action-type')) {
@@ -1423,7 +1430,7 @@ function bindStepActions(overlay, step, publishes) {
         if (button.matches('.onboard-qs-editor__action-add')) {
             step.actions = [...actions, { type: SET_VARIABLE, variable: '', value: '' }];
             if (actions.length === 0 && targetsObject(step) && WAIT_FOR_REDRAW_BY_DEFAULT) {
-                turnedOnHere ||= step.waitForRedraw !== true;
+                if (step.waitForRedraw !== true) waitTurnedOn.add(step);
                 step.waitForRedraw = true;
             }
             refresh(actions.length, ['.onboard-qs-editor__action-variable']);
@@ -1432,8 +1439,8 @@ function bindStepActions(overlay, step, publishes) {
             if (actions.length === 0) {
                 // As the step was before it had any
                 delete step.actions;
-                if (turnedOnHere || !publishes) delete step.waitForRedraw;
-                turnedOnHere = false;
+                if (waitTurnedOn.has(step) || !publishes) delete step.waitForRedraw;
+                waitTurnedOn.delete(step);
             }
             refresh(Math.min(index, actions.length - 1), ['.onboard-qs-editor__action-delete']);
         } else if (
