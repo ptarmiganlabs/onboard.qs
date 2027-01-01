@@ -188,7 +188,12 @@ async function goToChart() {
         const clicked = performance.now();
         document.querySelector('.driver-popover-next-btn').click();
         const title = () => document.querySelector('.driver-popover-title')?.textContent;
-        while (title() !== 'Chart') await new Promise((resolve) => setTimeout(resolve, 10));
+        while (title() !== 'Chart') {
+            if (performance.now() - clicked > 10000) {
+                throw new Error(`The chart's step was not shown within 10 s, but "${title()}" was`);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
         return performance.now() - clicked;
     });
     const onChart = await page.evaluate(() =>
@@ -246,9 +251,15 @@ for (const inTab of [false, true]) {
                 new MutationObserver(() => {
                     if (document.querySelector('.qv-object-chart1')) year = '2026';
                 }).observe(document.body, { childList: true });
+                const clicked = performance.now();
                 document.querySelector('.driver-popover-next-btn').click();
-                const shown = () => document.querySelector('.driver-popover-title').textContent;
-                while (!shown().startsWith('Chart')) {
+                const shown = () => document.querySelector('.driver-popover-title')?.textContent;
+                while (!shown()?.startsWith('Chart')) {
+                    if (performance.now() - clicked > 10000) {
+                        throw new Error(
+                            `The chart's step was not shown within 10 s, but "${shown()}" was`
+                        );
+                    }
                     await new Promise((resolve) => setTimeout(resolve, 10));
                 }
                 return shown();

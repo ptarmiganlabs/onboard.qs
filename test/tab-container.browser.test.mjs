@@ -216,8 +216,14 @@ async function openPage(
 
             const settle = 200 + answerAfter + (container.redrawAfter ?? 50);
             const title = () => document.querySelector('.driver-popover-title')?.textContent;
-            const until = async (ready) => {
-                while (!ready()) await pause(5);
+            const until = async (ready, what) => {
+                const start = performance.now();
+                while (!ready()) {
+                    if (performance.now() - start > 10000) {
+                        throw new Error(`Not within 10 s: ${what}. The popover says "${title()}"`);
+                    }
+                    await pause(5);
+                }
             };
             /** Click a popover button, and say where the popover for a step points. */
             window.go = async (button, wanted) => {
@@ -229,7 +235,7 @@ async function openPage(
                 };
                 document.addEventListener('click', onClick, true);
                 document.querySelector(`.driver-popover-${button}-btn`).click();
-                await until(() => title() === wanted);
+                await until(() => title() === wanted, `the step "${wanted}"`);
                 const after = performance.now() - start;
                 document.removeEventListener('click', onClick, true);
                 // Longer than the container needs to redraw, so a chart that
