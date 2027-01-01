@@ -88,10 +88,11 @@ async function openPage() {
             window.log.push(`${name}=${value}`);
             calculated = wait(150);
             calculated.then(async () => {
+                // A chart in a tab that isn't open is not on the page
                 const chart = document.querySelector('.qv-object-chart1');
-                chart.textContent = 'drawing';
+                if (chart) chart.textContent = 'drawing';
                 await wait(100);
-                chart.textContent = window.variables.vMeasure;
+                if (chart) chart.textContent = window.variables.vMeasure;
                 window.log.push('drawn');
             });
         };

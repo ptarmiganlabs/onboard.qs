@@ -12,8 +12,9 @@ import { getDialogSize } from '../util/dialog-size';
 import { defaultTexts } from '../util/default-texts';
 import { isValidCssSelector } from '../util/css-selector';
 import { runStepActions, stepActions, waitsForRedraw } from './step-actions';
+import { openTourState } from './tour-state';
 import { createUndoLog } from './undo-log';
-import { waitForRedraw } from './wait-for-redraw';
+import { waitForRedraw, waitForTarget } from './wait-for-redraw';
 import { keepsChanges } from './when-tour-ends';
 import { withTimeout } from './with-timeout';
 
@@ -459,9 +460,10 @@ let activeTourRefresh = null;
 let openedPreview = null;
 
 /**
- * Held by a tour while its first step's actions run, before driver.js shows
- * anything. Without it, a second tour could start in the meantime, and the
- * first would go on setting variables for a tour that is never shown.
+ * Held by a tour while its first step is published or its actions run, before
+ * driver.js shows anything. Without it, a second tour could start in the
+ * meantime, and the first would go on setting variables for a tour that is
+ * never shown.
  *
  * Each start makes an object of its own and gives up once this is no longer
  * that object, so an old start can neither act nor release a newer claim.
@@ -690,6 +692,46 @@ export async function runTour(tourConfig, options = {}) {
     const appUsable = Boolean(app) && (!appId || appId === 'unknown' || app.id === appId);
     let appReported = false;
 
+    // Publishes the step shown in session variables, if the tour's object is
+    // set to do that (#365)
+    const tourState = appUsable ? openTourState(app, objectId) : null;
+
+    /**
+     * Undo what the tour did to the app: put back what its actions changed,
+     * and then stop publishing it. An expression that sees no tour running
+     * then sees the old values too.
+     *
+     * @param {boolean} [keepChanges] - Whether what the actions changed stays.
+     */
+    const leaveApp = (keepChanges = false) => {
+        if (!keepChanges) undoLog.putBack();
+        tourState?.end();
+    };
+
+    /**
+     * Publish the step about to be shown.
+     *
+     * Its place in the tour and the number of steps are those the tour editor
+     * shows, whatever the show conditions hide. So they can't be changed by an
+     * expression that uses them, and publishing can never set off itself.
+     *
+     * @param {object} tour - The tour.
+     * @param {number} configIndex - The step's index in the tour.
+     * @param {() => boolean} isWanted - Whether the step is still to be shown.
+     *
+     * @returns {Promise<boolean>} True if the sheet can have changed.
+     */
+    const publishStep = async (tour, configIndex, isWanted) => {
+        await tourState.ready();
+        if (!isWanted()) return false;
+        return tourState.publish({
+            index: configIndex + 1,
+            count: tour.steps.length,
+            id: tour.tourId,
+            name: tour.tourName,
+        });
+    };
+
     /**
      * Run the actions of a step about to be shown, and note what they change.
      *
@@ -745,11 +787,12 @@ export async function runTour(tourConfig, options = {}) {
     };
 
     /**
-     * Get the sheet ready for a step: run its actions, unless what they did
-     * is still in effect, read the tour again if it updates its expressions
-     * at each step, switch to the step's tab, and wait for its object to
-     * redraw if the step asks for that. The tour is then read once more,
-     * because that wait can take seconds.
+     * Get the sheet ready for a step: publish it, run its actions, unless
+     * what they did is still in effect, wait until the engine has answered,
+     * read the tour again if it updates its expressions at each step, switch
+     * to the step's tab, and wait for its object to redraw if the step asks
+     * for that, or to appear if it has been published. The tour is then read
+     * once more, because either wait can take seconds.
      *
      * @param {{tour: object, steps: Array<object>, index: number}} plan - The step to show, and the
      *   tour and steps it is in.
@@ -764,24 +807,42 @@ export async function runTour(tourConfig, options = {}) {
         const configIndex = plan.steps[plan.index]._configIndex;
         const step = plan.tour.steps[configIndex];
         let next = plan;
-        let changed = undone !== null;
+        const published = tourState ? await publishStep(plan.tour, configIndex, isWanted) : false;
+        if (tourState && !isWanted()) return next;
+        let ran = false;
         if (stepActions(step).length > 0 && !inEffect.has(configIndex)) {
-            const ran = await runActions(step, configIndex, isWanted);
+            ran = await runActions(step, configIndex, isWanted);
             if (!isWanted()) return next;
-            if (ran && reevaluateEachStep) next = await readAfterActions(plan, configIndex);
-            if (!isWanted()) return next;
-            changed ||= ran;
         }
+        if (published) {
+            // Everything below reads layouts, which are the old ones until then
+            await tourState.answered();
+            if (!isWanted()) return next;
+        }
+        if ((ran || published) && reevaluateEachStep) {
+            next = await readAfterActions(plan, configIndex);
+            if (!isWanted()) return next;
+        }
+        const changed = ran || published || undone !== null;
 
         const target = next.steps[next.index];
-        if (isInTab(target)) {
-            await ensureTabVisible(target._targetObjectId, platformType, codePath);
+        const inTab = isInTab(target);
+        if (inTab) {
+            await ensureTabVisible(target._targetObjectId, platformType, codePath, {
+                changedApp: changed ? app : null,
+                isWanted,
+            });
         }
-        const waits = waitsForRedraw(step) || waitsForRedraw(undone);
+        const waits = waitsForRedraw(step, published) || waitsForRedraw(undone);
         if (changed && target._targetObjectId && waits && isWanted()) {
             await waitForRedraw(app, target._targetObjectId, target._cssSelector);
             // A selection can have been made in the meantime, and
             // refreshShownStep() leaves a move under way alone
+            if (reevaluateEachStep && isWanted()) next = await readAfterActions(next, configIndex);
+        } else if (published && isWanted()) {
+            // The switch to a tab has waited for the target already. Either
+            // wait can miss a selection too
+            if (!inTab) await waitForTarget(target._cssSelector);
             if (reevaluateEachStep && isWanted()) next = await readAfterActions(next, configIndex);
         }
         return next;
@@ -936,18 +997,18 @@ export async function runTour(tourConfig, options = {}) {
     };
 
     // Get the sheet ready for the first step, before the tour is on screen.
-    // Only a step with actions needs a claim: they change the app, so no
-    // other tour may start while they run.
+    // Only a step that is published or has actions needs a claim: that changes
+    // the app, so no other tour may start meanwhile.
     let first = { tour: tourConfig, steps, index: 0 };
-    if (stepActions(tourConfig.steps[steps[0]._configIndex]).length > 0) {
+    if (tourState || stepActions(tourConfig.steps[steps[0]._configIndex]).length > 0) {
         if (!canStart(tourConfig, sheetId)) return null;
         const claim = {
             sheetId: sheetId || null,
             /**
-             * Put back what the actions have changed so far.
+             * Undo what the start has done so far.
              */
             putBack: () => {
-                undoLog.putBack();
+                leaveApp();
             },
         };
         startClaim = claim;
@@ -1025,7 +1086,7 @@ export async function runTour(tourConfig, options = {}) {
             activeTourSheetId = null;
             activeTourRefresh = null;
         }
-        if (startFailed || !keepsChanges(tourConfig)) undoLog.putBack();
+        leaveApp(!startFailed && keepsChanges(tourConfig));
         if (startFailed) return;
         logger.info(`Tour "${tourConfig.tourName}" completed/closed`);
         // Mark as seen in localStorage, for this sheet or the whole app
@@ -1047,7 +1108,7 @@ export async function runTour(tourConfig, options = {}) {
     // moment can't both run, and a tour isn't shown on a sheet the user
     // moved to in the meantime.
     if (!canStart(tourConfig, sheetId)) {
-        undoLog.putBack();
+        leaveApp();
         return null;
     }
 

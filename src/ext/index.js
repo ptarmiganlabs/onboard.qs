@@ -2,6 +2,7 @@ import { widgetSection } from './widget-section';
 import { themeSection } from './theme-section';
 import { securitySection } from './security-section';
 import { toursSection } from './tours-section';
+import { tourStateSection } from './tour-state-section';
 import { aboutSection } from './about-section';
 
 /**
@@ -30,6 +31,7 @@ export default function ext(_galaxy) {
                 themeSection: themeSection(),
                 securitySection: securitySection(),
                 toursSection: toursSection(),
+                tourStateSection: tourStateSection(),
                 supportSection: aboutSection(),
             },
         },

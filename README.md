@@ -51,6 +51,7 @@ _Maintained by [Göran Sander](https://github.com/mountaindude) and supported by
 - **Custom CSS selector targeting** — target any DOM element (toolbar buttons, header items, other extensions) with a raw CSS selector.
 - **Markdown descriptions** — step descriptions support Markdown: **bold**, _italic_, [links](url), ![images](url), lists, blockquotes, inline code, and more.
 - **Step actions** — a step can set Qlik variables before it is shown, for example to switch the measure in a chart, and wait for the chart to redraw. The variables get their old values back when the tour ends. See [Step Actions](#step-actions).
+- **Tour state variables** — expressions in the app can follow the running tour, for example to show a chart, or switch its measure, on one step only. See [Tour State Variables](#tour-state-variables).
 - **Auto-start with show-once** — tours can launch automatically when the sheet loads and remember whether the user has already seen them.
 - **Theme presets & color pickers** — choose from four built-in presets (Default, The Lean Green Machine, Corporate Blue, Corporate Gold) or override every color individually. Font sizes, border radii, font weight, and font family are all configurable.
 - **Configurable appearance** — button label, style (primary/secondary/minimal/outlined/pill), horizontal & vertical alignment, progress indicator, keyboard navigation, overlay colour, stage padding/radius, popover button text.
@@ -343,6 +344,54 @@ A tour puts back the variables that its step actions changed, however it ends: w
 - **To leave the variables as the tour made them**, set the tour's **When the tour ends** to _Keep the changes_. That suits a tour that ends with "now try it yourself". **Previous** still undoes the step being left.
 - **A browser tab that is closed or refreshed during a tour puts nothing back.** The variables keep the tour's values until the user's session in the app ends.
 - **If a variable can't be put back**, for example because the engine doesn't answer within 5 seconds, the browser's console says which one.
+- **Sense's own Back button brings the tour's values back.** Each time a tour sets a variable, that is one more step for the **Back** button in the selections bar. A user who clicks it right after a tour gets the variables' earlier values one at a time, and only then their own last selection undone. The same goes for the [tour state variables](#tour-state-variables).
+
+### Tour State Variables
+
+An Onboard.qs object can keep a few variables up to date while one of its tours runs. Expressions anywhere in the app can then follow the tour: a chart can switch its measure on one step, or be shown on that step only.
+
+Turn on **Publish the running tour in variables** under **Tour state variables** in the property panel. It is off by default.
+
+| Variable              | While a tour runs                                              | Otherwise  |
+| --------------------- | -------------------------------------------------------------- | ---------- |
+| `vOnboardTourName`    | The tour's name                                                | Empty text |
+| `vOnboardTourId`      | The tour's ID, which stays the same when the tour gets renamed | Empty text |
+| `vOnboardStepIndex`   | The step's place in the tour, from 1                           | `0`        |
+| `vOnboardStepCount`   | How many steps the tour has                                    | `0`        |
+| `vOnboardTourRunning` | `1`                                                            | `0`        |
+
+For example, a chart can show the margin in percent on the second step of one tour, and the sales the rest of the time:
+
+```
+If(vOnboardTourName = 'Coffee by the cup' and vOnboardStepIndex = 2, Sum(Margin)/Sum(Sales), Sum(Sales))
+```
+
+As a show condition, `vOnboardStepIndex = 3` shows a chart on the third step only.
+
+How to use them:
+
+- **Write the variable's name as it is,** not as `$(vOnboardStepIndex)`. The variables exist from the moment the user opens a sheet with the Onboard.qs object. Until then `vOnboardStepIndex = 2` is simply false, but `$(vOnboardStepIndex) = 2` is an error.
+- **The step index and count are those of the tour editor,** also when show conditions hide some of the steps. So the popover can say "2 of 3" while the step index is 3.
+- **A step can point at a chart that is shown on that step only,** also one in a tab or a container. The tour waits up to 2 seconds for it to appear. If the chart takes longer, turn on **Wait for the target object to redraw before showing the popover** in the tour editor. With the variables published, it is offered for steps without actions too.
+- **Don't use them in the show condition of a step.** It is evaluated before the tour has moved to the step, so it sees the step being left.
+- **For a step's title or description to use them,** turn on the tour's [Update expressions at each step](#update-expressions-at-each-step).
+- **Preview This Step publishes the step too,** until the preview closes.
+- **A [copied object](#copied-objects) gets new tour IDs,** so an expression that compares `vOnboardTourId` doesn't follow the copy.
+
+About the names:
+
+- **Variable prefix** sets what the names start with. It can have letters, digits and `_`, and can't start with a digit. The property panel lists the names it gives.
+- **A name that the app already uses,** for a variable, a field or a master measure, is left alone. Nothing is then published with that prefix, and the browser's console says which name it was.
+- **Objects with the same prefix share the variables.** Only one tour runs at a time, so that works. Give an object another prefix to tell its tours apart by the variables' names.
+
+Good to know:
+
+- **They are session variables.** Each user has their own, and they aren't saved in the app. If a user isn't allowed to have them, the tours run as usual, and the browser's console says that nothing is published.
+- **The first Onboard.qs object a user opens empties the Back and Forward history of their selections,** once per session. That is what Qlik does when a variable is created. The selections themselves stay.
+- **A browser tab that is closed during a tour leaves the state as it was,** until a sheet with an Onboard.qs object is opened in the same session.
+- **Two browser tabs with the same app can share a session, and so the variables.** Opening the app in a second tab during a tour then makes the variables say that no tour is running, until the tour moves to another step.
+- **A bookmark that is saved with variable values during a tour** holds the state too, and brings it back when it is applied. The next tour puts it right.
+- **Not yet tested on Qlik Cloud.** The setting has been developed for Qlik Sense Enterprise on Windows. If the variables can't be created, the tours run as usual.
 
 ### Step Dialog Size
 

@@ -186,6 +186,9 @@ function isPlainText(value) {
  * and exported here: the tour runner skips it. A value is kept as written,
  * since the variable is to be set to exactly that, and is never shown as HTML.
  *
+ * The wait for the target to redraw is kept without actions too: it works for
+ * any step of a tour that publishes its state (#365).
+ *
  * @param {object} step - Imported step configuration.
  */
 function cleanImportedActions(step) {
@@ -195,7 +198,6 @@ function cleanImportedActions(step) {
     );
     if (actions.length === 0) {
         delete step.actions;
-        delete step.waitForRedraw;
         return;
     }
     step.actions = actions;

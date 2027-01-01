@@ -6,6 +6,7 @@
  */
 
 import logger from '../util/logger';
+import { isValidCssSelector } from '../util/css-selector';
 import { waitForElement } from '../util/tab-switcher';
 import { withTimeout } from './with-timeout';
 
@@ -61,6 +62,18 @@ function untilStill(element, timeout) {
         limit = setTimeout(done, timeout);
         restart();
     });
+}
+
+/**
+ * Wait up to 2 seconds for a step's target to be on the page. The state that
+ * the tour just published can fulfil the target's own show condition (#365).
+ *
+ * @param {string|undefined} selector - CSS selector of the target, if the step has one.
+ *
+ * @returns {Promise<void>} Resolves when it is there, or the time is up. Never rejects.
+ */
+export async function waitForTarget(selector) {
+    if (isValidCssSelector(selector)) await waitForElement(selector);
 }
 
 /**

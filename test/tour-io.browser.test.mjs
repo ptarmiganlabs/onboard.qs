@@ -298,7 +298,9 @@ test('malformed step actions are cleaned on import (#363)', async (t) => {
             ],
         },
     ]);
-    assert.deepEqual(imported.slice(0, 4), [{}, {}, {}, {}]);
+    // The wait works without actions too, in a tour that publishes its state (#365)
+    const waits = { waitForRedraw: true };
+    assert.deepEqual(imported.slice(0, 4), [waits, {}, waits, waits]);
     assert.deepEqual(imported[4], {
         actions: [
             set({ variable: 'vYear', value: '2026' }),

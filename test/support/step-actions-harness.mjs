@@ -44,6 +44,11 @@ export async function loadTourRunner() {
                 `export * from ${JSON.stringify(fakeDriverPath)};`,
                 `export { createUndoLog, putBacksDone } from ${JSON.stringify(path.join(tourDir, 'undo-log.js'))};`,
                 `export * from ${JSON.stringify(path.join(tourDir, 'when-tour-ends.js'))};`,
+                `export * from ${JSON.stringify(path.join(tourDir, 'tour-state.js'))};`,
+                `export { openPreview } from ${JSON.stringify(path.join(tourDir, 'tour-runner.js'))};`,
+                `export { prepareStepPreview } from ${JSON.stringify(path.join(tourDir, 'step-preview.js'))};`,
+                `export { tourStateSection } from ${JSON.stringify(path.join(root, 'src', 'ext', 'tour-state-section.js'))};`,
+                `export { default as initialProperties } from ${JSON.stringify(path.join(root, 'src', 'object-properties.js'))};`,
                 `export { default as logger, seen, sheet, elements } from ${JSON.stringify(stubsPath)};`,
             ].join('\n'),
             resolveDir: root,
@@ -116,7 +121,10 @@ export function fakeApp() {
         },
         getVariableByName: async (name) => {
             fake.calls.push(`get ${name}`);
-            if (!Object.hasOwn(fake.variables, name)) throw new Error('Object not found');
+            if (!Object.hasOwn(fake.variables, name)) {
+                // enigma.js's own code for an object that isn't there
+                throw Object.assign(new Error('Object not found'), { code: -2 });
+            }
             const definition = fake.variables[name];
             const setTo = (text, dual) => {
                 fake.variables[name] = text;

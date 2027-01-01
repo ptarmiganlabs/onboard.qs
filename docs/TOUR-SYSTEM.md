@@ -12,6 +12,7 @@ classDiagram
         +Array~Tour~ tours
         +Widget widget
         +Theme theme
+        +TourState tourState
         +Object buttonBgColor
         +Object buttonTextColor
         +Object buttonHoverBgColor
@@ -98,9 +99,15 @@ classDiagram
         +string popoverBorderRadius
     }
 
+    class TourState {
+        +boolean publish
+        +string prefix
+    }
+
     ExtensionLayout --> Tour : tours[]
     ExtensionLayout --> Widget : widget
     ExtensionLayout --> Theme : theme
+    ExtensionLayout --> TourState : tourState
     Tour --> Step : steps[]
     Step --> Action : actions[]
 ```
@@ -148,8 +155,8 @@ sequenceDiagram
         end
     end
 
-    opt The first step has actions
-        TR->>QE: Run them, as for a later step
+    opt The object publishes its tours' state, or the first step has actions
+        TR->>QE: Publish the step and run its actions, as for a later step
     end
     TR->>TB: ensureTabVisible(firstStep.objectId) [if in tab container]
     Note over TB: Click tab button + poll DOM until element appears
@@ -168,6 +175,9 @@ sequenceDiagram
             QE-->>TR: Tours evaluated with the current selections
             TR->>TR: buildDriverSteps(current tour), find the step to move to
         end
+        opt The object publishes its tours' state
+            TR->>QE: setStringValue() of the state variable, without waiting
+        end
         opt The step has actions, and they are not in effect already
             loop Each action, in order
                 TR->>QE: checkExpression(), evaluate() [if the value is a formula]
@@ -175,13 +185,16 @@ sequenceDiagram
                 TR->>TR: Note the old value in the undo log
                 TR->>QE: setStringValue()
             end
-            opt reevaluateEachStep is on
-                TR->>QE: getLayout() again, for the step's new text
-            end
+        end
+        opt The step was published
+            QE-->>TR: Answer to the set of the state variable
+        end
+        opt reevaluateEachStep is on, and something was published or set
+            TR->>QE: getLayout() again, for the step's new text
         end
         TR->>TB: ensureTabVisible(nextStep.objectId) [if in tab container]
         Note over TB: Switch tab + wait for element before advancing
-        opt The step has actions and waitForRedraw
+        opt Something was published or set, and the step has waitForRedraw
             TR->>QE: getObject(target).getLayout()
             Note over TR: Wait until the target's DOM is still
         end
@@ -203,13 +216,16 @@ sequenceDiagram
     opt The tour has changed something, and doesn't keep its changes
         TR->>QE: Put it back
     end
+    opt The object publishes its tours' state
+        TR->>QE: Set the state variable to idle
+    end
     TR->>TS: markTourSeen(appId, seenScopeId&#40;tour, sheetId&#41;, tourId, tourVersion)
     TS->>LS: Set key with timestamp
 ```
 
 ### The end of a tour
 
-Every end of a tour goes through the `destroy()` of its driver.js instance, which `createDriver()` replaces with one that also calls `runTour()`'s `onEnd()`, once. That puts back what the tour changed, marks the tour as seen and calls `onComplete`.
+Every end of a tour goes through the `destroy()` of its driver.js instance, which `createDriver()` replaces with one that also calls `runTour()`'s `onEnd()`, once. That puts back what the tour changed, stops [publishing its state](#tour-state-variables), marks the tour as seen and calls `onComplete`.
 
 - The user's ways of ending a tour (**Done**, the close button, Esc, a click on the dimmed area) reach `destroy()` through `onDestroyStarted`. Leaving the sheet does through `closeTourForSheet()`, and a step that driver.js fails to show through `abandonDriver()`.
 - driver.js's own `onDestroyed` isn't used: driver.js doesn't call it for a tour closed during the first step's animation, its first 0.4 seconds.
@@ -263,15 +279,15 @@ A step can change the app before it is shown. Its `actions` are a list, run in o
 }
 ```
 
-| Module                    | What it does                                                                                                       |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `tour/step-actions.js`    | `runStepActions()` runs a step's actions, with one function per action type in `runners`. Also the panel's summary |
-| `tour/wait-for-redraw.js` | `waitForRedraw()` waits for the target object's new layout, and then until its DOM has been still for 250 ms       |
-| `tour/undo-log.js`        | `createUndoLog()` remembers what the actions of one tour or preview changed, and puts it back                      |
-| `tour/when-tour-ends.js`  | The tour setting **When the tour ends**: its values, and its texts in both editors                                 |
-| `tour/step-preview.js`    | `prepareStepPreview()` does the same for one step, for the tour editor's preview                                   |
-| `tour/variable-list.js`   | `listVariables()` gives the names the tour editor suggests, through a session object that is removed again         |
-| `tour/with-timeout.js`    | `withTimeout()` gives up on an engine call that doesn't answer                                                     |
+| Module                    | What it does                                                                                                                                                                |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tour/step-actions.js`    | `runStepActions()` runs a step's actions, with one function per action type in `runners`. Also the panel's summary                                                          |
+| `tour/wait-for-redraw.js` | `waitForRedraw()` waits for the target object's new layout, and then until its DOM has been still for 250 ms. `waitForTarget()` waits for a target to be on the page at all |
+| `tour/undo-log.js`        | `createUndoLog()` remembers what the actions of one tour or preview changed, and puts it back                                                                               |
+| `tour/when-tour-ends.js`  | The tour setting **When the tour ends**: its values, and its texts in both editors                                                                                          |
+| `tour/step-preview.js`    | `prepareStepPreview()` does the same for one step, for the tour editor's preview                                                                                            |
+| `tour/variable-list.js`   | `listVariables()` gives the names the tour editor suggests, through a session object that is removed again                                                                  |
+| `tour/with-timeout.js`    | `withTimeout()` gives up on an engine call that doesn't answer                                                                                                              |
 
 **Formulas.** A value starting with `=` is stored as plain text, not as a `qStringExpression`. The engine would evaluate that in the layout, before the step's turn, and the result would no longer say it came from a formula. `runStepActions()` evaluates it when the step is about to be shown, as Qlik's own button does. It calls `checkExpression()` first, because `evaluate()` returns the error message of a formula it can't parse as if it were the result, and that text would end up in the variable. The check gives no error message for a field the app doesn't have, but lists it in `qBadFieldNames`, and the action is then skipped too. Names of variables and master measures aren't listed there. The engine doesn't list a misspelt field in a set modifier, or in a formula with a `$(…)`, so such a formula is evaluated. A stored action value that is an expression object anyway, written through the engine API, is shown as `=text` in the editor, and saved that way.
 
@@ -297,11 +313,37 @@ How a variable is put back depends on what it held. `getProperties()` always giv
 
 **When something goes wrong.** An action that fails is logged and skipped, and so is one with an unknown type or a missing field. An action with no answer after `ACTION_TIMEOUT_MS` (5 seconds) is given up, with the rest of that step's actions, and the step is shown, with what the actions before it changed. Closing the tour, or leaving the sheet, stops the actions not yet run: whether the step is still wanted is checked before each engine call that changes something.
 
-**Starting.** While the first step's actions run, nothing is on screen, so `somethingElseOpen()` can't see the tour through driver.js. `startClaim` stands for it meanwhile, so no other tour starts on top. Only the start that made the claim releases it, whether it succeeds, fails or times out. `closeTourForSheet()` cancels it when its sheet is left, `endAutoStartVisit()` when the sheet goes into edit mode, `openPreview()` when a step preview opens, and a claim whose sheet is no longer open blocks nothing. Each of them calls `giveUpStart()`, which also puts back what the start has changed.
+**Starting.** While the first step's actions run, nothing is on screen, so `somethingElseOpen()` can't see the tour through driver.js. `startClaim` stands for it meanwhile, so no other tour starts on top. Only the start that made the claim releases it, whether it succeeds, fails or times out. `closeTourForSheet()` cancels it when its sheet is left, `endAutoStartVisit()` when the sheet goes into edit mode, `openPreview()` when a step preview opens, and a claim whose sheet is no longer open blocks nothing. Each of them calls `giveUpStart()`, which also puts back what the start has changed. A first step that is only [published](#tour-state-variables) makes a claim too.
 
 **The app.** The actions use `extensionState.app`, taken once when the tour starts. If it is missing, or isn't the app the tour belongs to, the tour runs without its actions and logs one warning.
 
 To add an action type, add its function to `runners` and its label to `ACTION_TYPE_OPTIONS` in `tour/step-actions.js`, its text to `describeAction()`, its fields to `buildActionRow()` in `ui/tour-editor.js`, and its cleaning to `cleanImportedActions()` in `tour/tour-io.js`. Right before it changes something, it must call `context.note()` with a `key` that says what it changes, a `name` for the log, and a `putBack()` function. The undo log knows nothing about variables, so an action that changes something else needs only its own key and function.
+
+**Sense's Back button.** Each set of a variable adds a step to the engine's Back history, also one that sets the value it already has, and each **Back** brings the value before it back. So after a tour, the first clicks bring the tour's values back one at a time. The layout and `evaluate()` show the value in use. `getRawContent()` doesn't follow **Back**: it keeps giving the last text set.
+
+### Tour state variables
+
+With `tourState.publish` on, an Onboard.qs object publishes the running tour in session variables. `tour/tour-state.js` does that. The [README](../README.md#tour-state-variables) lists the variables and how an app developer uses them.
+
+**One variable is set, and five read it.** `<prefix>State` holds the step index, the step count, the tour's ID and its name as one text, with the control character 31 between them. The five variables that expressions use are formulas on it, such as `=Num#(SubField(vOnboardState, Chr(31), 1))`, and are never set. So a step costs one step of the **Back** button rather than five, and no chart sees the new name with the old index.
+
+**When they are created.** `followTourState()` creates them, idle, when the object loads, in both modes. They last until the session ends. Creating a session variable empties the user's Back and Forward history, so they are never removed and made again. In edit mode the setting must have been left alone for `SETTLE_MS` (2 seconds) first, or each stage of a prefix being typed could give the app six more. If the setting is turned off or gets another prefix while the names are being checked, or the object is deleted or its sheet is left, nothing is created, unless another object, a tour or a preview still publishes there.
+
+- **Names.** `checkExpression()` says which of the six names the app doesn't know. If it knows any, each is looked up: one of ours has the ID `onboard-qs-<name>`, and is used again. A name that is taken although no variable was found is looked up once more, because another tab can have created ours in between. Anything else, and nothing is created and nothing published. The engine itself refuses to create a session variable with another variable's name, but not one with a field's name, which would then hide the field.
+- **One publisher per app object and prefix.** Objects with the same prefix share it. It isn't kept by app ID, so a new connection to the same app starts afresh.
+- **After a page refresh** the session, and so the state, can still be there. The first object that loads sets it to idle, if it isn't and no tour has published since. It waits for `extensionState.tabContainerMapReady`, because a set makes the engine drop the layout calls it is working on. For the same reason `buildTabContainerMap()` tries each of its calls once more, and if an object can't be read after that, keeps what it found earlier about the tab containers in it.
+
+**When it is set.** `prepareStep()` publishes the step first, before its actions and before the tour is read again, so both see the new state. The engine handles calls in the order they come, so the actions don't wait for the set. What comes after them does: `answered()` waits for the engine's answer, for up to `ANSWER_TIMEOUT_MS` (5 seconds). Until then the Sense client gives the layout of an object from a copy of its own, and that is the old one, for the step's text, the target and the tab container alike. A set that fails is logged, and the step is shown. `prepareStepPreview()` does the same for the editor's preview. A tour name that is a formula is evaluated for that as it is in the editor, saved or not.
+
+- **The values can't loop.** Index and count are the step's place in `tour.steps`, not what the show conditions leave, and a new layout never publishes anything.
+- **The target may have to appear first.** Its show condition can depend on the state just published. So `prepareStep()` waits up to 2 seconds for a target that isn't on the page, and `ensureTabVisible()` for a tab container to [redraw its tabs](#tab-switching-flow). After either wait, a tour with `reevaluateEachStep` on is read once more. `waitForRedraw` works without actions too.
+- **At the end** the state goes to idle after everything has been put back, also for a tour that keeps its changes.
+- **Only the one that published last can do that.** `openTourState()` gives each tour and preview an owner of its own, so the late end of an old one never clears what a newer one has published.
+- **If the variables aren't there yet,** the tour waits for them once, for up to `READY_TIMEOUT_MS` (5 seconds). The engine finishes a chart it is calculating before it creates them. After that the tour goes on, and what it shows by then is published when they come.
+- **If the engine drops a call,** it is made again: at once, and then after 50, 100 and 200 ms (`RETRY_PAUSES_MS`). A selection, or a variable being set, often makes the engine drop a session variable it is creating. Before each new try the variable is looked up, as another tab can have created it meanwhile. An answer that another try won't change, such as no access, isn't asked for again.
+- **If they still can't be created,** the tour runs as if the setting were off, and the next tour, preview or load of an object tries again. A warning is logged the first time only. Only a name that the app uses itself is final until the page is loaded again.
+
+To find out whether the state is idle, read the state variable's layout. `getProperties()` and `getRawContent()` don't follow **Back**. For that reason too it is only ever set with `setStringValue()`: `setProperties()` does nothing when the definition is the one it already has.
 
 ## Auto-start tours
 
@@ -424,26 +466,37 @@ This map is stored in `extensionState` (shared mutable state) and consulted by t
 flowchart TD
     A[Tour step targets objectId] --> B{objectId in tabContainerMap?}
     B -- No --> C[Regular step — no tab switching needed]
-    B -- Yes --> D{DOM element exists?}
+    B -- Yes --> R{Did the step change something?}
+    R -- No --> D{DOM element exists?}
+    R -- Yes --> T[Wait until the container has redrawn its tabs, up to 2s]
+    T --> D
     D -- Yes --> E[Tab already active — proceed]
     D -- No --> F[Look up tabCId from metadata]
     F --> G["querySelector('[data-testid=container-tab-{tabCId}]')"]
-    G --> H[Click tab button]
+    G -- On the page --> H[Click tab button]
+    G -- Missing, and the step changed something --> W[Poll DOM for the button, for the rest of the 2s]
+    W -- Appeared --> H
+    W -- Timeout --> L
+    G -- Missing otherwise --> L
     H --> I[Poll DOM every 50ms up to 2s]
     I --> J{Element appeared?}
     J -- Yes --> K[Proceed with step]
     J -- No --> L[Timeout — step may show centered]
 ```
 
+**Waiting for the tabs.** A tab can have a show condition, and a step can change its result: by the [state it publishes](#tour-state-variables), by its [actions](#step-actions), or because Previous put something back. Sense then redraws the tab bar about 100 ms later. If the open tab is gone, none is open for about 50 ms, and then the first one is. A click made before that is lost, and can leave the container in a state where its tabs don't react to clicks. So when something changed just now, `ensureTabVisible()` first reads the container's layout, which has the results of the conditions in `objects[].condition`. The caller has waited for the engine's answer to the change by then, because the Sense client gives the old results until it has that. The click waits until the tab buttons match them and one tab is open, plus 100 ms. If they match by the time the layout is there, the click comes at once, or after the 100 ms if any of them changed in the meantime. If the layout can't be read, or the container shows an open tab's chart but no buttons, it waits 200 ms instead. Without either, all tabs can have been hidden before the change, so it waits for the buttons to come, up to 2 seconds.
+
+**While the sheet is edited,** Sense also shows the tabs that their condition hides, with an eye icon, so the buttons say nothing about the conditions. Step previews run then, and so do tours started from the toolbar button. A click is still lost until Sense has changed the icons, so `ensureTabVisible()` reads the layout as above and then always waits 200 ms. `src/index.js` puts the sheet's mode in `extensionState.isEditMode` each time it renders. A step preview doesn't go by that, because the editor is only there while editing, also for an object too small to render.
+
 ### Key functions
 
-| Function                                                 | Type  | Description                                                                                |
-| -------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------ |
-| `buildTabContainerMap(app, adapter)`                     | async | Scans sheet for tab containers, populates `extensionState.tabContainerMap`                 |
-| `getTabInfo(objectId)`                                   | sync  | Looks up tab metadata for a child object (returns `null` if not in a tab container)        |
-| `waitForElement(selector, timeout?, interval?)`          | async | Polls the DOM until a matching element appears or timeout expires                          |
-| `ensureTabVisible(objectId, platformType, codePath)`     | async | Checks if tab switch is needed, clicks the tab button, waits for the DOM element to appear |
-| `ensureTabVisibleSync(objectId, platformType, codePath)` | sync  | Synchronous variant used inside driver.js `element()` callbacks (best-effort, no wait)     |
+| Function                                                      | Type  | Description                                                                                                                                                                                            |
+| ------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `buildTabContainerMap(app, adapter)`                          | async | Scans sheet for tab containers, populates `extensionState.tabContainerMap`                                                                                                                             |
+| `getTabInfo(objectId)`                                        | sync  | Looks up tab metadata for a child object (returns `null` if not in a tab container)                                                                                                                    |
+| `waitForElement(selector, timeout?, interval?)`               | async | Polls the DOM until a matching element appears or timeout expires                                                                                                                                      |
+| `ensureTabVisible(objectId, platformType, codePath, options)` | async | Checks if tab switch is needed, clicks the tab button, waits for the DOM element to appear. With `changedApp`, first waits for the container to redraw its tabs, and for a button that isn't there yet |
+| `ensureTabVisibleSync(objectId, platformType, codePath)`      | sync  | Synchronous variant used inside driver.js `element()` callbacks (best-effort, no wait)                                                                                                                 |
 
 ### Integration with tour runner
 

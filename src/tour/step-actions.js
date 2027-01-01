@@ -80,14 +80,16 @@ export function targetsObject(step) {
 
 /**
  * Whether a step's popover waits until its target has redrawn. Only a step
- * with actions waits: without them nothing has changed on the sheet.
+ * that changes something waits: one with actions, or any step of a tour that
+ * publishes its state (#365).
  *
  * @param {object|null|undefined} step - Step configuration from a tour.
+ * @param {boolean} [publishes] - Whether the tour publishes its state.
  *
  * @returns {boolean} True if the popover is to wait.
  */
-export function waitsForRedraw(step) {
-    return step?.waitForRedraw === true && stepActions(step).length > 0;
+export function waitsForRedraw(step, publishes = false) {
+    return step?.waitForRedraw === true && (publishes || stepActions(step).length > 0);
 }
 
 /**
@@ -177,7 +179,7 @@ function unknownNames(formula, ranges = []) {
  *
  * @returns {Promise<string>} The value as text. Rejects if there is none to set.
  */
-async function resolveValue(value, app) {
+export async function resolveValue(value, app) {
     if (!isSettableValue(value)) throw new Error('it has no value to set');
     if (!isFormula(value)) return String(value);
 
