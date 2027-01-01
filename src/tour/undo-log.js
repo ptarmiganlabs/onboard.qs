@@ -53,9 +53,9 @@ export function putBacksDone() {
  *
  * @param {string} label - Names the tour or preview in warnings, such as `Tour "Demo"`.
  *
- * @returns {{note: (step: number, change: Change) => void, putBack: (fromStep?: number) => Promise<boolean>}}
- *   `note()` adds a change that a step is about to make. `putBack()` undoes the changes of a step
- *   and those after it, or all of them.
+ * @returns {{note: (step: number, change: Change) => () => void, putBack: (fromStep?: number) => Promise<boolean>}}
+ *   `note()` adds a change that a step is about to make, and gives what takes it out again.
+ *   `putBack()` undoes the changes of a step and those after it, or all of them.
  */
 export function createUndoLog(label) {
     /**
@@ -97,9 +97,16 @@ export function createUndoLog(label) {
          *
          * @param {number} step - Position of the step whose action makes it.
          * @param {Change} change - The change.
+         *
+         * @returns {() => void} Takes it out again, for a change that the engine refused. Without that,
+         *   the end of the tour would undo what the user has done since.
          */
         note: (step, change) => {
-            changes.push({ ...change, step, takenFrom: null });
+            const noted = { ...change, step, takenFrom: null };
+            changes.push(noted);
+            return () => {
+                changes = changes.filter((other) => other !== noted);
+            };
         },
 
         /**
