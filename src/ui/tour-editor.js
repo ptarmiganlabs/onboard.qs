@@ -24,6 +24,8 @@ import { prepareStepPreview } from '../tour/step-preview';
 import { openTourState, publishesTourState } from '../tour/tour-state';
 import { createUndoLog } from '../tour/undo-log';
 import { withTimeout } from '../tour/with-timeout';
+import { buildTabContainerMap } from '../util/tab-switcher';
+import { extensionState } from '../util/extension-state';
 import {
     PUT_BACK,
     WHEN_TOUR_ENDS_HELP,
@@ -100,10 +102,15 @@ let activePreviewCleanup = null;
  * @returns {Promise<void>} Resolves once the editor is open.
  */
 export async function openTourEditorFor({ app, model, layout, actionsOf }) {
+    const adapter = getPlatformAdapter();
     const [sheetObjects, currentLayout] = await Promise.all([
-        getPlatformAdapter().getSheetObjects(app),
+        adapter.getSheetObjects(app),
         layout ?? model.getLayout(),
     ]);
+    // That lookup leaves the map without the tab containers that are in
+    // another object, such as a layout container. The previews need them too
+    extensionState.tabContainerMapReady = buildTabContainerMap(app, adapter);
+    await extensionState.tabContainerMapReady;
     await openTourEditor({
         layout: currentLayout,
         model,

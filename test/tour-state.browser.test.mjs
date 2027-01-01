@@ -39,7 +39,7 @@ before(async () => {
     const { outputFiles } = await esbuild.build({
         stdin: {
             contents: [
-                `export { openTourEditor } from ${src('ui', 'tour-editor.js')};`,
+                `export { openTourEditor, openTourEditorFor } from ${src('ui', 'tour-editor.js')};`,
                 `export { runTour } from ${src('tour', 'tour-runner.js')};`,
                 `export { followTourState } from ${src('tour', 'tour-state.js')};`,
                 `export { extensionState } from ${src('util', 'extension-state.js')};`,
@@ -467,6 +467,41 @@ for (const [name, formula, expected] of [
         assert.equal(await page.evaluate(() => window.log[0]), `vOnboardState=2|2|t1|${expected}`);
     });
 }
+
+test('the editor knows the tabs of a container that is in a layout container', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openPage();
+    const known = await page.evaluate(async () => {
+        window.qlik = { navigation: { getCurrentSheetId: () => 'sheet1' } };
+        const children = (...items) => ({
+            qItems: items.map(([qId, childRefId]) => ({ qInfo: { qId }, qData: { childRefId } })),
+        });
+        const layouts = {
+            sheet1: { cells: [{ name: 'box' }] },
+            box: {
+                qInfo: { qId: 'box', qType: 'sn-layout-container' },
+                qChildList: children(['tabs', 'b1']),
+            },
+            tabs: {
+                qInfo: { qId: 'tabs', qType: 'sn-tabbed-container' },
+                qChildList: children(['chart1', 't1']),
+            },
+            chart1: { qInfo: { qId: 'chart1', qType: 'barchart' } },
+        };
+        const layout = { qInfo: { qId: 'obj1' }, tours: [] };
+        await window.onboard.openTourEditorFor({
+            app: {
+                ...window.app,
+                getAllInfos: async () => [{ qId: 'chart1', qType: 'barchart' }],
+                getObject: async (id) => ({ getLayout: async () => layouts[id] }),
+            },
+            model: { getProperties: async () => structuredClone(layout) },
+            layout,
+        });
+        return window.onboard.extensionState.tabContainerMap;
+    });
+    assert.equal(known.chart1?.containerId, 'tabs');
+});
 
 test('a preview without publishing sets nothing', async (t) => {
     if (unavailable) return t.skip(unavailable);
