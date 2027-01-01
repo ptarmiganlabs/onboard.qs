@@ -9,7 +9,7 @@ import { generateUUID } from '../util/uuid';
 import { htmlToPlainText } from '../util/markdown';
 import { extractActionFormula } from '../util/expressions';
 import logger from '../util/logger';
-import { SET_VARIABLE, isSettableValue, stepActions } from './step-actions';
+import { ACTION_FIELDS, isSettableValue, stepActions } from './step-actions';
 
 /** Current schema version for export files. */
 const EXPORT_VERSION = 1;
@@ -179,12 +179,35 @@ function isPlainText(value) {
 }
 
 /**
- * Clean the actions of an imported step (#363), in place.
+ * Clean one field of an imported action.
  *
- * Only their shape is checked. An action of a type this version doesn't know
- * is kept as it is, so a tour from a newer version survives being imported
- * and exported here: the tour runner skips it. A value is kept as written,
- * since the variable is to be set to exactly that, and is never shown as HTML.
+ * A field name, variable name, search or value is kept as written, since it
+ * has to match what the app has, and is never shown as HTML. A bookmark's
+ * name is only there to be read, so it becomes plain text like the other
+ * texts in a tour.
+ *
+ * @param {string} key - Which field, from ACTION_FIELDS.
+ * @param {unknown} content - What the file has in it.
+ * @returns {string|undefined} What to keep, or undefined if it can't be used.
+ */
+function cleanActionField(key, content) {
+    if (key === 'value') {
+        const value = extractActionFormula(content) ?? content;
+        return isSettableValue(value) ? String(value) : undefined;
+    }
+    if (typeof content !== 'string') return undefined;
+    return key === 'bookmarkName' ? htmlToPlainText(content) : content;
+}
+
+/**
+ * Clean the actions of an imported step (#363, #366), in place.
+ *
+ * Only their shape is checked: a field that holds something it can't is
+ * removed, rather than made empty, which for a variable means something else.
+ * What an action has besides the fields of its type is left as it is, and so
+ * is an action of a type this version doesn't know. That way a tour from a
+ * newer version survives being imported and exported here: the tour runner
+ * skips the action.
  *
  * The wait for the target to redraw is kept without actions too: it works for
  * any step of a tour that publishes its state (#365).
@@ -202,15 +225,11 @@ function cleanImportedActions(step) {
     }
     step.actions = actions;
     for (const action of actions) {
-        if (action.type !== SET_VARIABLE) continue;
-        if (typeof action.variable === 'string') {
-            action.variable = htmlToPlainText(action.variable);
-        } else {
-            delete action.variable;
+        for (const key of ACTION_FIELDS.get(action.type) ?? []) {
+            const content = cleanActionField(key, action[key]);
+            if (content === undefined) delete action[key];
+            else action[key] = content;
         }
-        const value = extractActionFormula(action.value) ?? action.value;
-        if (isSettableValue(value)) action.value = String(value);
-        else delete action.value;
     }
 }
 
