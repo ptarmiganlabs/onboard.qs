@@ -766,6 +766,22 @@ test('if such fields keep a lock, or a selection in the default state, the log n
     }
 });
 
+test('a locked field that only a bookmark can lock beside such a field is logged when it is lost', async () => {
+    app.user.alwaysOne('Left', '1');
+    // No row has both
+    app.saveBookmark('own', { select: { Right: ['z'] }, locked: ['Right'] });
+    await app.applyBookmark('own');
+    assert.deepEqual(app.selected(), { Left: '1', Right: 'z (locked)' });
+    app.saveBookmark('b1');
+    await startWith(applyBookmark('b1'));
+    takeWarnings();
+    await close();
+    assert.deepEqual(app.selected(), { Left: '1' });
+    assertWarned(
+        /could not put back the selections: Error: Qlik refused Right, the lock of Right$/
+    );
+});
+
 test('a lock that the engine refuses to put back is logged', async () => {
     app.user.select('Region', ['North']);
     app.user.lock('Region');
