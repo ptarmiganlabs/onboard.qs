@@ -1144,35 +1144,98 @@
     margin-bottom: 10px;
 }
 
+.onboard-qs-editor__actions {
+    container-type: inline-size;
+}
+
+/* Number, type, the type's inputs with their hint, and three buttons */
 .onboard-qs-editor__action {
-    display: flex;
-    align-items: center;
+    display: grid;
+    grid-template-columns: 16px minmax(0, auto) minmax(0, 1fr) repeat(3, auto);
+    align-items: start;
     gap: 6px;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
 }
 
 .onboard-qs-editor__action-number {
-    width: 16px;
-    flex-shrink: 0;
     font-size: 12px;
+    line-height: 30px;
     color: #888;
     text-align: right;
 }
 
 .onboard-qs-editor__action-type {
-    flex: 0 0 auto;
-}
-
-.onboard-qs-editor__action-variable,
-.onboard-qs-editor__action-value {
-    flex: 1 1 0;
     min-width: 0;
 }
 
+.onboard-qs-editor__action-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    min-width: 0;
+}
+
+.onboard-qs-editor__action-variable,
+.onboard-qs-editor__action-field,
+.onboard-qs-editor__action-value,
+.onboard-qs-editor__action-bookmark {
+    flex: 1 1 110px;
+    min-width: 0;
+}
+
+.onboard-qs-editor__action-hint,
+.onboard-qs-editor__action-note {
+    flex: 1 1 100%;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+/* About the bookmarks in this app, rather than about all of them */
+.onboard-qs-editor__action-note {
+    color: #5c4800;
+}
+
+.onboard-qs-editor__action-note[hidden] {
+    display: none;
+}
+
 .onboard-qs-editor__action-unsupported {
-    flex: 1;
+    grid-column: span 2;
+    padding: 6px 0;
     font-size: 12px;
     color: #888;
+}
+
+/* In a narrow window the inputs get a line of their own, below the type */
+@container (max-width: 460px) {
+    .onboard-qs-editor__action {
+        grid-template-columns: 16px minmax(0, 1fr) repeat(3, auto);
+    }
+
+    .onboard-qs-editor__action-fields {
+        grid-row: 2;
+        grid-column: 2 / -1;
+    }
+
+    .onboard-qs-editor__action-unsupported {
+        grid-column: span 1;
+    }
+}
+
+/* Narrower still, the type does too, or its text could not be read */
+@container (max-width: 260px) {
+    .onboard-qs-editor__action-type {
+        grid-row: 2;
+        grid-column: 2 / -1;
+    }
+
+    .onboard-qs-editor__action-fields {
+        grid-row: 3;
+    }
+
+    .onboard-qs-editor__action-up {
+        grid-column: 3;
+    }
 }
 
 .onboard-qs-editor__action-up,
@@ -1183,9 +1246,9 @@
     color: #666;
     font-size: 10px;
     line-height: 1;
+    height: 30px;
     padding: 4px;
     cursor: pointer;
-    flex-shrink: 0;
 }
 
 .onboard-qs-editor__action-delete {

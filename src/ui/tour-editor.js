@@ -10,8 +10,14 @@ import { wrapExpressions, overlayExpressions, readNumberOrFormula } from '../uti
 import { defaultTexts, newTourTexts } from '../util/default-texts';
 import { isInvalidSelectorText } from '../util/css-selector';
 import {
+    ACTION_FIELDS,
     ACTION_TIMEOUT_MS,
     ACTION_TYPE_OPTIONS,
+    APPLY_BOOKMARK,
+    CLEAR_ALL,
+    CLEAR_FIELD,
+    SELECT_MATCHING,
+    SELECT_VALUES,
     SET_VARIABLE,
     WAIT_FOR_REDRAW_BY_DEFAULT,
     isFormula,
@@ -33,7 +39,8 @@ import {
     keepsChanges,
     whenTourEndsApplies,
 } from '../tour/when-tour-ends';
-import { listVariables } from '../tour/app-lists';
+import { bookmarkChangesLayout, listBookmarks, listFields, listVariables } from '../tour/app-lists';
+import { withRetries } from '../tour/engine-calls';
 import {
     SEEN_SCOPE_APP,
     SEEN_SCOPE_HELP,
@@ -220,6 +227,9 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
         formulasRead,
         publishes
     );
+
+    // Nothing can be chosen in a linked copy, so its app isn't asked for anything
+    const appLists = readOnly ? null : createAppLists(app, overlay);
 
     /**
      * For a linked copy, disable every control that changes the tours. Picking
@@ -690,33 +700,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
             });
         }
 
-        bindStepActions(overlay, step, publishes);
-        if (!readOnly) suggestVariables();
-    }
-
-    // Set once the app's variables have been asked for
-    let variablesAsked = false;
-
-    /**
-     * Fill the suggestions for the variable fields, the first time a step is
-     * shown. They stay outside the editor's body, which render() replaces.
-     * The fields take any text, so nothing waits for the suggestions.
-     */
-    function suggestVariables() {
-        if (variablesAsked) return;
-        variablesAsked = true;
-        const suggestions = document.createElement('datalist');
-        suggestions.id = VARIABLE_LIST_ID;
-        overlay.appendChild(suggestions);
-        listVariables(app).then((names) => {
-            suggestions.replaceChildren(
-                ...names.map((name) => {
-                    const option = document.createElement('option');
-                    option.value = name;
-                    return option;
-                })
-            );
-        });
+        bindStepActions(overlay, step, publishes, appLists);
     }
 
     /**
@@ -1323,6 +1307,314 @@ function buildDialogSizeOptionsHtml(step) {
 /** ID of the list of variable names the variable fields suggest from. */
 const VARIABLE_LIST_ID = 'onboard-qs-editor-variables';
 
+/** ID of the list of field names the field inputs suggest from. */
+const FIELD_LIST_ID = 'onboard-qs-editor-fields';
+
+/**
+ * What the tour editor knows about the app's bookmarks.
+ *
+ * @typedef {object} KnownBookmarks
+ * @property {import('../tour/app-lists').ListedBookmark[]|null} items - The bookmarks, or null if
+ *   they couldn't be read.
+ * @property {boolean} appPublished - Whether the app is published, so that a private bookmark is
+ *   one that other users can't apply.
+ */
+
+/**
+ * Get what the action rows offer to choose from in the app. Each list is
+ * asked for once while the editor is open, the first time a row needs it.
+ *
+ * @param {object} app - The app.
+ * @param {HTMLElement} overlay - The editor overlay element.
+ *
+ * @returns {{suggestVariables: () => void, suggestFields: () => void,
+ *   knownBookmarks: () => KnownBookmarks|undefined, askBookmarks: () => Promise<KnownBookmarks>,
+ *   askChangesLayout: (id: string) => Promise<boolean>}} The lists.
+ */
+function createAppLists(app, overlay) {
+    const suggested = new Set();
+    const layouts = new Map();
+    let asked = null;
+    let known;
+
+    /**
+     * Fill a list of suggestions. It is outside the editor's body, which is
+     * rendered again at times. The inputs take any text, so nothing waits.
+     *
+     * @param {string} id - ID of the datalist.
+     * @param {(app: object) => Promise<string[]>} list - Gives the names.
+     */
+    const suggest = (id, list) => {
+        if (suggested.has(id)) return;
+        suggested.add(id);
+        const suggestions = document.createElement('datalist');
+        suggestions.id = id;
+        overlay.appendChild(suggestions);
+        list(app).then((names) => {
+            suggestions.replaceChildren(
+                ...names.map((name) => {
+                    const option = document.createElement('option');
+                    option.value = name;
+                    return option;
+                })
+            );
+        });
+    };
+
+    /**
+     * Read whether the app is published.
+     *
+     * @returns {Promise<boolean>} True if it is. False also if that can't be read.
+     */
+    const readPublished = async () => {
+        try {
+            const layout = await withTimeout(
+                () => withRetries(async () => app.getAppLayout()),
+                ACTION_TIMEOUT_MS
+            );
+            return layout?.published === true;
+        } catch (err) {
+            logger.debug('Could not read whether the app is published:', err);
+            return false;
+        }
+    };
+
+    return {
+        /** Fill the suggestions for the variable inputs. */
+        suggestVariables: () => {
+            suggest(VARIABLE_LIST_ID, listVariables);
+        },
+        /** Fill the suggestions for the field inputs. */
+        suggestFields: () => {
+            suggest(FIELD_LIST_ID, listFields);
+        },
+        /**
+         * The bookmarks, as far as they are known now.
+         *
+         * @returns {KnownBookmarks|undefined} Nothing while they are being read.
+         */
+        knownBookmarks: () => known,
+        /**
+         * Read the bookmarks.
+         *
+         * @returns {Promise<KnownBookmarks>} What was read.
+         */
+        askBookmarks: () => {
+            asked ??= Promise.all([listBookmarks(app), readPublished()]).then(
+                ([items, appPublished]) => {
+                    known = { items, appPublished };
+                    return known;
+                }
+            );
+            return asked;
+        },
+        /**
+         * Find out whether a bookmark was saved with the layout of the charts.
+         *
+         * @param {string} id - The bookmark's ID.
+         * @returns {Promise<boolean>} True if it was.
+         */
+        askChangesLayout: (id) => {
+            if (!layouts.has(id)) layouts.set(id, bookmarkChangesLayout(app, id));
+            return layouts.get(id);
+        },
+    };
+}
+
+/**
+ * What an author must know about each type of action, shown in its row.
+ *
+ * @type {Map<unknown, string>}
+ */
+const ACTION_HINTS = new Map([
+    [SET_VARIABLE, 'A value that starts with = is a formula.'],
+    [
+        SELECT_VALUES,
+        'Put ; between values. Each is matched by its text, as the field shows it, or by its number. A value that starts with = is a formula.',
+    ],
+    [
+        SELECT_MATCHING,
+        "Search as in a filter pane, such as A* or >=2025. Text that starts with = is a formula that gives the search. Write a search by expression as ='=Sum(Sales)>1000', after a Clear a field action for the same field.",
+    ],
+    [CLEAR_FIELD, 'A locked field, or one that always has one selected value, is not cleared.'],
+    [
+        CLEAR_ALL,
+        'Clears alternate states too. Locked fields, and those that always have one selected value, are not cleared.',
+    ],
+    [
+        APPLY_BOOKMARK,
+        'Replaces all selections, in locked fields too, and sets the variables saved in the bookmark.',
+    ],
+]);
+
+/**
+ * What the value input suggests to type, by type of action.
+ *
+ * @type {Map<unknown, string>}
+ */
+const VALUE_PLACEHOLDERS = new Map([
+    [SET_VARIABLE, 'Value or =formula'],
+    [SELECT_VALUES, 'Values or =formula'],
+    [SELECT_MATCHING, 'Search or =formula'],
+]);
+
+/**
+ * One of an action's values as text. It can come from an imported file, and
+ * be of any type.
+ *
+ * @param {unknown} value - The value.
+ * @returns {string} The text. Empty for a value that an action can't use.
+ */
+const textOfValue = (value) => (isSettableValue(value) ? String(value) : '');
+
+/**
+ * Build the options of an Apply bookmark row's list. The stored choice is
+ * always one of them, also when the app's bookmarks aren't known or don't
+ * have it.
+ *
+ * @param {object} action - The action.
+ * @param {KnownBookmarks} [known] - The app's bookmarks, once they have been read.
+ * @returns {string} HTML string for the options.
+ */
+function buildBookmarkOptions(action, known) {
+    const chosen = textOfValue(action.bookmarkId);
+    const items = known?.items ?? [];
+    /**
+     * One option.
+     *
+     * @param {string} id - The bookmark's ID.
+     * @param {string} name - Its title, to be stored with the ID.
+     * @param {string} text - What the option shows.
+     * @returns {string} HTML string.
+     */
+    const option = (id, name, text) =>
+        `<option value="${escapeAttr(id)}" data-name="${escapeAttr(name)}"${id === chosen ? ' selected' : ''}>${escapeHtml(text)}</option>`;
+    /**
+     * A title as the list shows it: the browser takes several spaces for one.
+     *
+     * @param {string} title - The title.
+     * @returns {string} The title, or what to show if there is none.
+     */
+    const shown = (title) => title.replace(/\s+/g, ' ').trim() || '(no title)';
+
+    const counts = new Map();
+    for (const { title } of items) counts.set(shown(title), (counts.get(shown(title)) ?? 0) + 1);
+
+    const options = [option('', '', 'Choose a bookmark')];
+    if (chosen !== '' && !items.some(({ id }) => id === chosen)) {
+        const name = textOfValue(action.bookmarkName);
+        const missing = known?.items ? ' (not in this app, or not visible to you)' : '';
+        options.push(option(chosen, name, `${name.trim() || chosen}${missing}`));
+    }
+    for (const { id, title, published } of items) {
+        const marks = [
+            ...(known.appPublished && !published ? ['private'] : []),
+            ...(counts.get(shown(title)) > 1 ? [`ID ${id}`] : []),
+        ];
+        options.push(
+            option(id, title, `${shown(title)}${marks.length > 0 ? ` (${marks.join(', ')})` : ''}`)
+        );
+    }
+    return options.join('');
+}
+
+/**
+ * Say what the author must know about the bookmarks, or the chosen one.
+ *
+ * @param {object} action - The action.
+ * @param {KnownBookmarks} [known] - The app's bookmarks, once they have been read.
+ * @param {boolean} [changesLayout] - Whether the chosen one was saved with the charts' layout.
+ * @returns {string} Plain text. Empty if there is nothing to say.
+ */
+function bookmarkNote(action, known, changesLayout = false) {
+    if (!known) return 'Reading the bookmarks in the app…';
+    const notes = [];
+    if (!known.items) {
+        notes.push('The bookmarks in the app could not be read.');
+        if (textOfValue(action.bookmarkId) !== '') notes.push('What was chosen is kept.');
+    } else if (known.items.length === 0) {
+        notes.push('You can see no bookmarks in this app.');
+    }
+    const chosen = known.items?.find(({ id }) => id === action.bookmarkId);
+    if (chosen && known.appPublished && !chosen.published) {
+        notes.push("This bookmark is private. Other users can't apply it, so a tour skips it.");
+    }
+    if (changesLayout) {
+        notes.push(
+            'This bookmark also changes the layout of charts, such as their sorting. That is not put back.'
+        );
+    }
+    return notes.join(' ');
+}
+
+/**
+ * Build the inputs of an action, for its type, with a hint.
+ *
+ * @param {object} action - The action, of a type that this version knows.
+ * @param {number} index - The action's position in the step.
+ * @returns {string} HTML string for the inputs.
+ */
+function buildActionFields(action, index) {
+    const label = `Action ${index + 1}`;
+    const hintId = `onboard-qs-editor-action-hint-${index}`;
+    const noteId = `onboard-qs-editor-action-note-${index}`;
+    /**
+     * A text input for one of the action's texts.
+     *
+     * @param {string} key - Which one. Also in the input's class and label.
+     * @param {string} text - What it has.
+     * @param {string} placeholder - What it shows when empty.
+     * @param {string} [list] - ID of the list it suggests from.
+     * @returns {string} HTML string.
+     */
+    const input = (key, text, placeholder, list) =>
+        `<input type="text" class="onboard-qs-editor__input onboard-qs-editor__action-${key}"
+                ${list ? `list="${list}"` : ''} aria-label="${label}: ${key}" aria-describedby="${hintId}"
+                value="${escapeAttr(text)}" placeholder="${placeholder}" />`;
+    /**
+     * A name as text. The tour skips an action whose name isn't a text.
+     *
+     * @param {unknown} name - The name.
+     * @returns {string} The text.
+     */
+    const textOfName = (name) => (typeof name === 'string' ? name : '');
+
+    const controls = {
+        /**
+         * The name of a variable.
+         *
+         * @returns {string} HTML string.
+         */
+        variable: () =>
+            input('variable', textOfName(action.variable), 'Variable', VARIABLE_LIST_ID),
+        /**
+         * The name of a field.
+         *
+         * @returns {string} HTML string.
+         */
+        field: () => input('field', textOfName(action.field), 'Field', FIELD_LIST_ID),
+        /**
+         * A value, several values or a search.
+         *
+         * @returns {string} HTML string.
+         */
+        value: () => input('value', textOfValue(action.value), VALUE_PLACEHOLDERS.get(action.type)),
+        /**
+         * The bookmark, with its name.
+         *
+         * @returns {string} HTML string.
+         */
+        bookmarkId: () =>
+            `<select class="onboard-qs-editor__select onboard-qs-editor__action-bookmark"
+                     aria-label="${label}: bookmark" aria-describedby="${hintId} ${noteId}">${buildBookmarkOptions(action)}</select>`,
+    };
+    return `${ACTION_FIELDS.get(action.type)
+        .map((key) => controls[key]?.() ?? '')
+        .join('')}
+        <small class="onboard-qs-editor__hint onboard-qs-editor__action-hint" id="${hintId}">${escapeHtml(ACTION_HINTS.get(action.type))}</small>
+        ${action.type === APPLY_BOOKMARK ? `<small class="onboard-qs-editor__hint onboard-qs-editor__action-note" id="${noteId}" role="status" hidden></small>` : ''}`;
+}
+
 /**
  * Build one row of the Step actions section. An action of a type this
  * version doesn't know can be moved and deleted, but not edited.
@@ -1334,23 +1626,14 @@ const VARIABLE_LIST_ID = 'onboard-qs-editor-variables';
  */
 function buildActionRow(action, index, count) {
     const label = `Action ${index + 1}`;
-    const { variable, value } = action || {};
     const types = ACTION_TYPE_OPTIONS.map(
         (o) =>
             `<option value="${escapeAttr(o.value)}"${o.value === action?.type ? ' selected' : ''}>${escapeHtml(o.label)}</option>`
     ).join('');
-    const valueText = isSettableValue(value) ? String(value) : '';
-    const fields =
-        action?.type === SET_VARIABLE
-            ? `<select class="onboard-qs-editor__select onboard-qs-editor__action-type" aria-label="${label}: type">${types}</select>
-                <input type="text" class="onboard-qs-editor__input onboard-qs-editor__action-variable"
-                       list="${VARIABLE_LIST_ID}" aria-label="${label}: variable"
-                       value="${escapeAttr(typeof variable === 'string' ? variable : '')}"
-                       placeholder="Variable" />
-                <input type="text" class="onboard-qs-editor__input onboard-qs-editor__action-value"
-                       aria-label="${label}: value" value="${escapeAttr(valueText)}"
-                       placeholder="Value or =formula" />`
-            : `<span class="onboard-qs-editor__action-unsupported">This version of Onboard.qs doesn't support this action, so a tour skips it.</span>`;
+    const fields = ACTION_FIELDS.has(action?.type)
+        ? `<select class="onboard-qs-editor__select onboard-qs-editor__action-type" aria-label="${label}: type">${types}</select>
+            <span class="onboard-qs-editor__action-fields">${buildActionFields(action, index)}</span>`
+        : `<span class="onboard-qs-editor__action-unsupported">This version of Onboard.qs doesn't support this action, so a tour skips it.</span>`;
     return `
         <div class="onboard-qs-editor__action" data-action-index="${index}">
             <span class="onboard-qs-editor__action-number">${index + 1}</span>
@@ -1360,6 +1643,42 @@ function buildActionRow(action, index, count) {
             <button class="onboard-qs-editor__action-delete" title="Delete action" aria-label="${label}: delete">&times;</button>
         </div>
     `;
+}
+
+/**
+ * What an action had before its type was changed, while the editor is open:
+ * the texts of all types, and the action as it was with each type.
+ *
+ * @type {WeakMap<object, {texts: Record<string, unknown>, asLeft: Map<string, object>}>}
+ */
+const keptOfActions = new WeakMap();
+
+/**
+ * Change an action's type, in place. It then holds only what its new type
+ * has, in a fixed order, so that it is saved without leftovers. What it had
+ * for other types is kept aside, and comes back with them.
+ *
+ * @param {object} action - The action, of a type that this version knows.
+ * @param {string} type - The new type.
+ */
+function changeActionType(action, type) {
+    const kept = keptOfActions.get(action) ?? { texts: {}, asLeft: new Map() };
+    keptOfActions.set(action, kept);
+    for (const key of ACTION_FIELDS.get(action.type)) {
+        if (Object.hasOwn(action, key)) kept.texts[key] = action[key];
+    }
+    kept.asLeft.set(action.type, { ...action });
+
+    const texts = Object.fromEntries(
+        ACTION_FIELDS.get(type).map((key) => [key, kept.texts[key] ?? ''])
+    );
+    // An action from a file can lack something, or have it in another order.
+    // If nothing was typed meanwhile it gets that back, or it would look changed
+    const before = kept.asLeft.get(type);
+    const isSame =
+        before && Object.entries(texts).every(([key, text]) => (before[key] ?? '') === text);
+    for (const key of Object.keys(action)) delete action[key];
+    Object.assign(action, isSame ? before : { type, ...texts });
 }
 
 /**
@@ -1373,8 +1692,8 @@ function buildStepActionsHtml(step, publishes) {
     const actions = stepActions(step);
     const rows = actions.map((action, i) => buildActionRow(action, i, actions.length)).join('');
     return `
-        <h4>Step actions ${infoIcon('What the tour does before it shows this step, in this order. It happens each time the user moves forward to the step. Previous undoes it. A value starting with = is a formula, evaluated at that moment.')}</h4>
-        ${rows || '<div class="onboard-qs-editor__hint onboard-qs-editor__actions-empty">No actions. A step can set variables before it is shown, for example to switch the measure in a chart.</div>'}
+        <h4>Step actions ${infoIcon('What the tour does before it shows this step, in this order. It happens each time the user moves forward to the step. Previous undoes it. A selection replaces what the field had. A value starting with = is a formula, evaluated at that moment.')}</h4>
+        ${rows || '<div class="onboard-qs-editor__hint onboard-qs-editor__actions-empty">No actions. A step can set variables, make selections or apply a bookmark before it is shown, for example to switch the measure in a chart or show one region.</div>'}
         <button class="onboard-qs-btn onboard-qs-btn--small onboard-qs-editor__action-add">+ Add action</button>
         ${
             (actions.length > 0 || publishes) && targetsObject(step)
@@ -1404,8 +1723,10 @@ const waitTurnedOn = new WeakSet();
  * @param {HTMLElement} overlay - The editor overlay element.
  * @param {object} step - The step being edited.
  * @param {boolean} publishes - Whether the object's tours publish their state.
+ * @param {ReturnType<typeof createAppLists>|null} appLists - What the rows offer to choose from. Null
+ *   if they are only shown.
  */
-function bindStepActions(overlay, step, publishes) {
+function bindStepActions(overlay, step, publishes, appLists) {
     const section = overlay.querySelector('.onboard-qs-editor__actions');
     if (!section) return;
 
@@ -1421,6 +1742,64 @@ function bindStepActions(overlay, step, publishes) {
     };
 
     /**
+     * Show what the author must know about the bookmark chosen in a row.
+     *
+     * @param {HTMLSelectElement} select - The row's list of bookmarks.
+     */
+    const showBookmarkNote = (select) => {
+        const note = select.parentElement.querySelector('.onboard-qs-editor__action-note');
+        const action = stepActions(step)[rowOf(select)];
+        const known = appLists.knownBookmarks();
+        const id = action.bookmarkId;
+        /**
+         * Show the text.
+         *
+         * @param {boolean} [changesLayout] - Whether the bookmark was saved with the charts' layout.
+         */
+        const show = (changesLayout) => {
+            note.textContent = bookmarkNote(action, known, changesLayout);
+            note.hidden = note.textContent === '';
+        };
+        show();
+        // One that isn't in the app has nothing to read
+        const isThere = known && (!known.items || known.items.some((item) => item.id === id));
+        if (!isThere || typeof id !== 'string' || id === '') return;
+        appLists.askChangesLayout(id).then((changesLayout) => {
+            // Another one can have been chosen meanwhile
+            if (changesLayout && select.isConnected && action.bookmarkId === id) show(true);
+        });
+    };
+
+    /**
+     * Fill a row's list of bookmarks with what is known about them.
+     *
+     * @param {HTMLSelectElement} select - The list.
+     */
+    const showBookmarks = (select) => {
+        const action = stepActions(step)[rowOf(select)];
+        select.innerHTML = buildBookmarkOptions(action, appLists.knownBookmarks());
+        showBookmarkNote(select);
+    };
+
+    /**
+     * Give new rows, or the new inputs of one, what they offer to choose from.
+     *
+     * @param {Element} part - The part of the section that is new.
+     */
+    const fillLists = (part) => {
+        if (!appLists) return;
+        if (part.querySelector('.onboard-qs-editor__action-variable')) appLists.suggestVariables();
+        if (part.querySelector('.onboard-qs-editor__action-field')) appLists.suggestFields();
+        for (const select of part.querySelectorAll('.onboard-qs-editor__action-bookmark')) {
+            showBookmarks(select);
+            if (appLists.knownBookmarks()) continue;
+            appLists.askBookmarks().then(() => {
+                if (select.isConnected) showBookmarks(select);
+            });
+        }
+    };
+
+    /**
      * Render the section again, and put the focus back where the user was.
      *
      * @param {number} index - Index of the action to focus.
@@ -1428,6 +1807,7 @@ function bindStepActions(overlay, step, publishes) {
      */
     const refresh = (index, controls) => {
         section.innerHTML = buildStepActionsHtml(step, publishes);
+        fillLists(section);
         const note = overlay.querySelector('.onboard-qs-editor__preview-note');
         if (note) note.hidden = stepActions(step).length === 0;
         const row = section.querySelector(`[data-action-index="${index}"]`);
@@ -1438,11 +1818,10 @@ function bindStepActions(overlay, step, publishes) {
     section.addEventListener('input', (e) => {
         const action = stepActions(step)[rowOf(e.target)];
         if (!action) return;
-        if (e.target.matches('.onboard-qs-editor__action-variable')) {
-            action.variable = e.target.value;
-        } else if (e.target.matches('.onboard-qs-editor__action-value')) {
-            action.value = e.target.value;
-        }
+        const key = ['variable', 'field', 'value'].find((name) =>
+            e.target.matches(`.onboard-qs-editor__action-${name}`)
+        );
+        if (key) action[key] = e.target.value;
     });
 
     section.addEventListener('change', (e) => {
@@ -1451,9 +1830,24 @@ function bindStepActions(overlay, step, publishes) {
             if (e.target.checked) step.waitForRedraw = true;
             else delete step.waitForRedraw;
         } else if (e.target.matches('.onboard-qs-editor__action-type')) {
-            stepActions(step)[rowOf(e.target)].type = e.target.value;
+            // Only the inputs are drawn again, so the focus stays on the type
+            const index = rowOf(e.target);
+            const action = stepActions(step)[index];
+            changeActionType(action, e.target.value);
+            const fields = e.target.parentElement.querySelector(
+                '.onboard-qs-editor__action-fields'
+            );
+            fields.innerHTML = buildActionFields(action, index);
+            fillLists(fields);
+        } else if (e.target.matches('.onboard-qs-editor__action-bookmark')) {
+            const action = stepActions(step)[rowOf(e.target)];
+            action.bookmarkId = e.target.value;
+            action.bookmarkName = e.target.selectedOptions[0].dataset.name;
+            showBookmarkNote(e.target);
         }
     });
+
+    fillLists(section);
 
     section.addEventListener('click', (e) => {
         const button = e.target.closest('button');
@@ -1625,7 +2019,7 @@ function buildDetailPanel(tour, step, stepIndex, sheetObjects, publishes) {
                     <button class="onboard-qs-btn onboard-qs-btn--secondary onboard-qs-editor__preview-step">
                         &#128065; Preview This Step
                     </button>
-                    <small class="onboard-qs-editor__hint onboard-qs-editor__preview-note"${stepActions(step).length > 0 ? '' : ' hidden'}>The preview runs the step's actions too. They change variables in this app, and closing the preview puts them back.</small>
+                    <small class="onboard-qs-editor__hint onboard-qs-editor__preview-note"${stepActions(step).length > 0 ? '' : ' hidden'}>The preview runs the step's actions too. They change selections and variables in this app, and closing the preview puts them back.</small>
                 </div>
                 <div class="onboard-qs-editor__section onboard-qs-editor__actions">
                     ${buildStepActionsHtml(step, publishes)}
