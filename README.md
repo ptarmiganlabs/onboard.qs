@@ -50,7 +50,7 @@ _Maintained by [Göran Sander](https://github.com/mountaindude) and supported by
 - **Sheet object targeting** — select any object on the current sheet from a dropdown. The extension resolves the correct DOM element at runtime.
 - **Custom CSS selector targeting** — target any DOM element (toolbar buttons, header items, other extensions) with a raw CSS selector.
 - **Markdown descriptions** — step descriptions support Markdown: **bold**, _italic_, [links](url), ![images](url), lists, blockquotes, inline code, and more.
-- **Step actions** — a step can set Qlik variables before it is shown, for example to switch the measure in a chart, and wait for the chart to redraw. The variables get their old values back when the tour ends. See [Step Actions](#step-actions).
+- **Step actions** — a step can set Qlik variables, make or clear selections, or apply a bookmark before it is shown, for example to switch the measure in a chart or to show one region, and wait for the chart to redraw. The variables and selections are put back when the tour ends. See [Step Actions](#step-actions).
 - **Tour state variables** — expressions in the app can follow the running tour, for example to show a chart, or switch its measure, on one step only. See [Tour State Variables](#tour-state-variables).
 - **Auto-start with show-once** — tours can launch automatically when the sheet loads and remember whether the user has already seen them.
 - **Theme presets & color pickers** — choose from four built-in presets (Default, The Lean Green Machine, Corporate Blue, Corporate Gold) or override every color individually. Font sizes, border radii, font weight, and font family are all configurable.
@@ -306,45 +306,94 @@ Some settings stay as they were when the tour started, with the setting on too: 
 
 ### Step Actions
 
-A step can set Qlik variables just before it is shown. If a chart uses the variable, for example to choose its measure, each step can show the chart in another way.
+A step can change the app just before it is shown: set Qlik variables, make or clear selections, or apply a bookmark. So each step can show the same chart in another way, for example with another measure, or for one region only.
 
 Add the actions in the tour editor, under **Step actions** at the end of the step's details. The property panel lists a step's actions, and its **Edit in tour editor** button opens the editor at that step.
 
-| Setting                                                         | Description                                                                                                                                                                           |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Type                                                            | `Set variable`                                                                                                                                                                        |
-| Variable                                                        | The variable's name. The field suggests the app's variables and takes any other name too                                                                                              |
-| Value                                                           | A value starting with `=` is a formula, evaluated when the step is about to be shown. Any other value is set as written                                                               |
-| Wait for the target object to redraw before showing the popover | For steps with a sheet object as target. The popover is shown once the object has its new values and has been drawn, or after 5 seconds. Turned on when you add a step's first action |
+| Type                       | Fill in         | What it does                                                                                         |
+| -------------------------- | --------------- | ---------------------------------------------------------------------------------------------------- |
+| `Set variable`             | Variable, value | Sets the variable                                                                                    |
+| `Select values in a field` | Field, values   | Selects the values, instead of what was selected in the field                                        |
+| `Select matching values`   | Field, search   | Selects the values that the search finds, instead of what was selected in the field                  |
+| `Clear a field`            | Field           | Clears the selections in the field                                                                   |
+| `Clear all selections`     | —               | Clears the selections in all fields                                                                  |
+| `Apply bookmark`           | Bookmark        | Replaces all selections with those of the bookmark, and sets its variables if it was saved with them |
 
-For example, with a bar chart whose measure is `=$(vMeasure)`:
+Some examples:
 
-| Step | Variable   | Value            | The chart shows                                       |
-| ---- | ---------- | ---------------- | ----------------------------------------------------- |
-| 1    | `vMeasure` | `Sum(Sales)`     | Sales                                                 |
-| 2    | `vMeasure` | `Sum(Margin)`    | Margin                                                |
-| 2    | `vYear`    | `=Max({1} Year)` | Margin for the last year, if the measure uses `vYear` |
+| To get                                                 | Type                                           | Variable or field | Value                 |
+| ------------------------------------------------------ | ---------------------------------------------- | ----------------- | --------------------- |
+| The margin, in a chart whose measure is `=$(vMeasure)` | `Set variable`                                 | `vMeasure`        | `Sum(Margin)`         |
+| The last year, in a measure that uses `vYear`          | `Set variable`                                 | `vYear`           | `=Max({1} Year)`      |
+| Two regions                                            | `Select values in a field`                     | `Region`          | `North; South`        |
+| The last day with orders                               | `Select values in a field`                     | `OrderDate`       | `=Max({1} OrderDate)` |
+| The products that start with A                         | `Select matching values`                       | `Product`         | `A*`                  |
+| The year 2025 and later                                | `Select matching values`                       | `Year`            | `>=2025`              |
+| Two regions, by a search                               | `Select matching values`                       | `Region`          | `(North\|South)`      |
+| The regions that sold for more than 1000               | `Clear a field`, then `Select matching values` | `Region`          | `='=Sum(Sales)>1000'` |
 
-How they run:
+How to fill them in:
+
+- **The name of a variable or field:** the editor suggests those the app has, and takes any other name too. A field can also be one from a date's calendar, such as `OrderDate.autoCalendar.Year`.
+- **A value that starts with `=` is a formula**, evaluated when the step is about to be shown. Any other value is used as written.
+- **Separate several values with `;`**, also in the result of a formula, such as `=Concat({1} distinct Region, ';')`. To select a value that has a `;` in it, use `Select matching values`.
+- **A value is found by its text**, exactly as the field shows it, upper and lower case included. If no value has that text, it is found by the number behind it: `2000` finds `2 000.00`. Write the number with digits only, and a point for decimals. A formula that gives a date finds it, whatever the date's format.
+- **A search has to match the whole value**, so write `A*` rather than `A`. Upper and lower case make no difference. To search for a text that has a `*` or `?` in it, put it in single quotes: `'x*y'` finds only that value, upper and lower case included.
+- **A search by expression is written as a formula that returns it**, as in the last example. It is calculated with the current selections, also those in the field itself. So put a `Clear a field` for the same field before it. Otherwise a search like that one looks only among the values already selected.
+- **A variable gets the result of a formula as text**, formatted as the app formats numbers: in an app with a decimal comma, `=1/2` can become `0,5`. Qlik's own button does the same. Where that matters, use `Num()` to choose the format.
+
+How the actions run:
 
 - **In order, one at a time**, before the step's popover appears. A step hidden by its show condition runs none.
-- **Each time the user moves forward to the step.** **Previous** undoes what the step being left changed instead, so the earlier step is shown with the variables as they were on it. It doesn't run the earlier step's actions again.
+- **Selections are made in the default state.** Only `Clear all selections` and `Apply bookmark` change the selections in alternate states too.
+- **A selection that the user has open in a chart is confirmed first**, when an action changes selections.
+- **Each time the user moves forward to the step.** **Previous** undoes what the step being left changed instead, so the earlier step is shown with the variables and selections as they were on it. If the step being left changed selections, what the user has selected since then goes too. It doesn't run the earlier step's actions again.
 - **A step stays in the tour once its actions have run**, also if they make its own show condition 0. **Previous** can then go back to it, and undo it. With [Update expressions at each step](#update-expressions-at-each-step) on, an earlier step without actions leaves the tour while its show condition is 0, also when the step being shown caused that. If it was the only earlier step, **Previous** is disabled.
-- **A failed action is skipped.** If the variable doesn't exist, or the formula isn't valid or uses a field the app doesn't have, the browser's console says so and the tour carries on. A misspelt field inside a set modifier, or in a formula with a `$(…)`, isn't noticed, and the variable gets whatever Qlik makes of the formula. If the engine hasn't answered after 5 seconds, the rest of the step's actions are skipped as well.
-- **A formula's result is set as text**, formatted as the app formats numbers: in an app with a decimal comma, `=1/2` can become `0,5`. Qlik's own button does the same. Where that matters, use `Num()` to choose the format.
-- **Preview This Step runs the actions too**, and closing the preview puts the variables back, whatever the tour does when it ends.
+- **Wait for the target object to redraw before showing the popover** is a setting for steps with a sheet object as target. The popover is shown once the object has its new values and has been drawn, or after 5 seconds. It is turned on when you add a step's first action.
+- **Preview This Step runs the actions too**, and closing the preview puts everything back, whatever the tour does when it ends.
+- **The actions for selections and bookmarks are not yet tested on Qlik Cloud.** They have been developed for Qlik Sense Enterprise on Windows.
 
-A step's own title and description are evaluated before its actions run. For them to use the new values, turn on the tour's [Update expressions at each step](#update-expressions-at-each-step).
+A step's own title and description are evaluated before its actions run. For them to use the new values and selections, turn on the tour's [Update expressions at each step](#update-expressions-at-each-step).
+
+#### When an action can't be carried out
+
+The tour carries on, and a warning in the browser's console names the tour, the step and the action. The app's users see nothing of it, so try each step with **Preview This Step** and the console open.
+
+| Problem                                                                                 | What happens                                                                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The app doesn't have the variable or field, or the user can't see the bookmark          | The action is skipped                                                                                                                                                                                                            |
+| A formula isn't valid, or uses a field the app doesn't have                             | The action is skipped. A misspelt field inside a set modifier, or in a formula with a `$(…)`, isn't noticed: the action uses whatever Qlik makes of the formula                                                                  |
+| The field has none of the values, the search finds nothing, or a formula gives no value | The action is skipped, and the selections stay as they were                                                                                                                                                                      |
+| The field has only some of the values                                                   | Those are selected                                                                                                                                                                                                               |
+| The field is locked                                                                     | Qlik refuses to select in it or clear it, and to select something in another field that excludes the locked value. `Clear all selections` clears the other fields. `Apply bookmark` replaces the selections in locked fields too |
+| The field always has one selected value                                                 | Qlik refuses to clear it, or to select more than one value in it. `Clear all selections` clears the other fields                                                                                                                 |
+| More than 100,000 values are selected in one field                                      | Actions that change selections are skipped, as the tour couldn't put that many back                                                                                                                                              |
+| Qlik hasn't answered after 5 seconds                                                    | The action and the rest of the step's actions are skipped                                                                                                                                                                        |
+
+#### Bookmarks in step actions
+
+- **In a published app, a private bookmark works for its owner only.** Use one that the tour's users can see.
+- **Variables saved with the bookmark** are set too, except those that hold a formula, now or when the bookmark was saved. They are put back like the others.
+- **Chart layout saved with the bookmark**, such as sorting or the position of a cyclic dimension, is applied too, but the tour can't put it back. So use a bookmark that was saved without it.
+- **The sheet saved with the bookmark** is ignored. The tour stays on its sheet.
 
 #### When the tour ends
 
-A tour puts back the variables that its step actions changed, however it ends: with **Done**, the close button or Esc, when the user leaves the sheet, or when the tour can't start after all.
+A tour puts back what its step actions changed, however it ends: with **Done**, the close button or Esc, when the user leaves the sheet, or when the tour can't start after all.
 
-- **Each variable gets the value or formula it had before the tour**, also if the user has changed it during the tour. Variables that the tour didn't set are left alone.
-- **To leave the variables as the tour made them**, set the tour's **When the tour ends** to _Keep the changes_. That suits a tour that ends with "now try it yourself". **Previous** still undoes the step being left.
-- **A browser tab that is closed or refreshed during a tour puts nothing back.** The variables keep the tour's values until the user's session in the app ends.
-- **If a variable can't be put back**, for example because the engine doesn't answer within 5 seconds, the browser's console says which one.
-- **Sense's own Back button brings the tour's values back.** Each time a tour sets a variable, that is one more step for the **Back** button in the selections bar. A user who clicks it right after a tour gets the variables' earlier values one at a time, and only then their own last selection undone. The same goes for the [tour state variables](#tour-state-variables).
+| Changed by the tour         | What it gets back                                                                                                               |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Variables                   | Each one gets the value or formula it had before the tour, also if the user has changed it during the tour                      |
+| Selections                  | All fields, in all alternate states, get the selected values and locks they had right before the tour first changed a selection |
+| Chart layout, by a bookmark | Nothing: it stays as the bookmark made it                                                                                       |
+
+- **What the user selects after the tour's first change of selections goes too.** Selections are put back as a whole, because selecting in one field can change what is selected in another. That includes a selection made by the sheet or button that the user leaves the tour's sheet with, and a bookmark that the user applies while the tour is on screen: if it opens another sheet, the tour ends there, and the bookmark's selections are put back too. Variables that the tour didn't set are left alone, and so are the selections if none of its actions changed them.
+- **To leave everything as the tour made it**, set the tour's **When the tour ends** to _Keep the changes_. That suits a tour that ends with "now try it yourself". **Previous** still undoes the step being left.
+- **A field that was selected with a search gets the same values back, not the search.** The selections bar then shows `A, AB` instead of `A*`.
+- **A browser tab that is closed or refreshed during a tour puts nothing back.** The variables and selections stay as the tour made them until the user's session in the app ends.
+- **If something can't be put back**, for example because the engine doesn't answer within 5 seconds, the browser's console says what. That can also happen with two fields that both always have one selected value, if a bookmark gave them values that exclude the old ones.
+- **If the app is reloaded with new data during a tour**, the selections that are put back can be other values than before.
+- **Sense's own Back button goes through the tour's changes.** Each action that is carried out is one more step for the **Back** button in the selections bar. Putting back adds one for each variable, and for the selections one, plus one for each field that had a selection and one for each lock. A user who clicks it right after a tour goes through all of these before their own last selection is undone. Qlik keeps the last 100 steps. The [tour state variables](#tour-state-variables) add steps too.
 
 ### Tour State Variables
 
@@ -390,7 +439,7 @@ Good to know:
 - **The first Onboard.qs object a user opens empties the Back and Forward history of their selections,** once per session. That is what Qlik does when a variable is created. The selections themselves stay.
 - **A browser tab that is closed during a tour leaves the state as it was,** until a sheet with an Onboard.qs object is opened in the same session.
 - **Two browser tabs with the same app can share a session, and so the variables.** Opening the app in a second tab during a tour then makes the variables say that no tour is running, until the tour moves to another step.
-- **A bookmark that is saved with variable values during a tour** holds the state too, and brings it back when it is applied. The next tour puts it right.
+- **A bookmark that is saved with variable values during a tour** holds the state too, and brings it back when it is applied. The next tour puts it right. If a [step action](#step-actions) applies the bookmark, the tour publishes its own state again at once.
 - **Not yet tested on Qlik Cloud.** The setting has been developed for Qlik Sense Enterprise on Windows. If the variables can't be created, the tours run as usual.
 
 ### Step Dialog Size
@@ -776,7 +825,7 @@ During import, an optional **Import theme settings** toggle lets you also overwr
 
 Tour names, step titles and button texts keep their characters on import, `<`, `>` and `&` included. HTML tags in them are removed, so a `<` directly followed by a letter starts a tag: `Actual<Budget` is imported as `Actual`. Write `Actual < Budget` instead.
 
-[Step actions](#step-actions) are exported and imported with their steps, and **When the tour ends** with its tour. The variables themselves aren't: create them in the app you import into, or the tour skips the actions that set them. An action of a type this version doesn't know is kept and skipped.
+[Step actions](#step-actions) are exported and imported with their steps, and **When the tour ends** with its tour. The variables, fields and bookmarks they use aren't: if the app you import into doesn't have them, the tour skips those actions. A bookmark is found by its ID, which belongs to the app the tour came from. So after an import into another app, choose the bookmark again in each `Apply bookmark` action, also if that app has one with the same name. An action of a type this version doesn't know is kept and skipped.
 
 Up to version 1.10.2, a name or text that contained a `<` was imported with `&lt;`, `&gt;` and `&amp;` in place of those characters, and the tour menus show them that way. To repair such a tour, import the same file again with **Replace Matching**: it recognises the old name and replaces the tour. Or retype the text.
 
