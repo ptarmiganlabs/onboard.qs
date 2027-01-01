@@ -507,6 +507,30 @@ test("a lookup that fails for another reason does not make a variable of ours th
     assert.deepEqual(published(), ['Demo', 't1', '1', '1', '1']);
 });
 
+for (const [name, error] of [
+    ["the engine's code", { code: 2 }],
+    ['a code of its own', { code: -99 }],
+    ["Sense's own wrapper", { error: { code: -2 } }],
+    ['no code', {}],
+]) {
+    test(`a client that says with ${name} that a variable is not there gets those that are missing`, async () => {
+        await app.createSessionVariable({
+            qInfo: { qId: 'onboard-qs-vOnboardState', qType: 'variable' },
+            qName: 'vOnboardState',
+            qDefinition: ['0', '0', '', ''].join('\u001f'),
+        });
+        const { getVariableByName } = app;
+        app.getVariableByName = async (asked) => {
+            if (asked in app.session) return getVariableByName(asked);
+            throw Object.assign(new Error('Not there'), error);
+        };
+        render();
+        await start([step('One')]);
+        assert.deepEqual(published(), ['Demo', 't1', '1', '1', '1']);
+        assert.deepEqual(runner.logger.warnings, []);
+    });
+}
+
 test('variables that come at a later attempt do not get a step the tour has left', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const create = app.createSessionVariable;

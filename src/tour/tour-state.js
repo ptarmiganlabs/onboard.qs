@@ -290,9 +290,12 @@ async function findOwn(app, name) {
     try {
         variable = await withRetries(async () => app.getVariableByName(name));
     } catch (err) {
-        // Any other error, such as that of a dropped call, says nothing about
-        // the name
-        if (!NOT_FOUND_CODES.includes(codeOf(err))) throw err;
+        // For a name without a variable, the engine gives an empty answer, and
+        // the client makes an error of it, with a code of its own. The
+        // engine's own errors have positive codes, and say nothing about the
+        // name: a dropped call, or no access
+        const code = codeOf(err);
+        if (code > 0 && !NOT_FOUND_CODES.includes(code)) throw err;
     }
     if (!variable) return null;
     const properties = await withRetries(async () => variable.getProperties());
