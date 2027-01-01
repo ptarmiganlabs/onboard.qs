@@ -317,6 +317,21 @@ test('an object that goes takes no variables from another one, or from its own t
     assert.deepEqual(published(), ['Demo', 't1', '1', '1', '1']);
 });
 
+test('a tour that starts while Sense makes its object anew still publishes', async () => {
+    const leave = render();
+    await settle();
+    let lookedUp;
+    runner.extensionState.tabContainerMapReady = new Promise((resolve) => (lookedUp = resolve));
+    const starting = start([step('One'), step('Two')]);
+    leave();
+    lookedUp();
+    await starting;
+    assert.deepEqual(published(), ['Demo', 't1', '1', '2', '1']);
+    render();
+    await runner.clickNext();
+    assert.deepEqual(published(), ['Demo', 't1', '2', '2', '1']);
+});
+
 test('a prefix changed while its names are being checked leaves nothing behind', async () => {
     const goOn = holdNameCheck();
     render({ publish: true, prefix: 'vOld' });

@@ -413,11 +413,14 @@ function createPublisher(app, prefix) {
      * Whether anything publishes here: an object by its setting, or a tour or
      * step preview under way.
      *
-     * @returns {boolean} False if the setting was turned off or got another prefix.
+     * @returns {boolean} False if the setting was turned off or got another prefix, or the object
+     *   has gone.
      */
     const isNeeded = () =>
         users.size > 0 ||
-        [...objects.values()].some((object) => object.app === app && object.prefix === prefix);
+        [...objects.values()].some(
+            (object) => !object.gone && object.app === app && object.prefix === prefix
+        );
 
     /**
      * Ask the engine to set the state, without waiting for its answer. It
@@ -569,10 +572,12 @@ function getPublisher(app, prefix) {
 }
 
 /**
- * Where the Onboard.qs objects on the sheet publish, by app ID and object ID.
- * An object that doesn't publish isn't in it.
+ * Where the Onboard.qs objects seen so far publish, by app ID and object ID.
+ * An object that doesn't publish isn't in it. One that has gone stays, marked:
+ * Sense also destroys an object to make it anew, and a tour of its that is
+ * starting then still has to find out where to publish.
  *
- * @type {Map<string, {app: object, prefix: string}>}
+ * @type {Map<string, {app: object, prefix: string, gone: boolean}>}
  */
 const objects = new Map();
 
@@ -609,23 +614,24 @@ const reportedPrefixes = new Set();
  * @param {boolean} [options.editing] - Whether the sheet is being edited. The setting then has to
  *   be left alone for a moment before anything is created.
  *
- * @returns {() => void} Forgets the object, and stops waiting for that moment.
+ * @returns {() => void} Notes that the object has gone, and stops waiting for that moment.
  */
 export function followTourState(app, layout, { editing = false } = {}) {
     const objectId = layout?.qInfo?.qId;
     if (!app || !objectId) return () => {};
     const { publish, prefix, problem } = readSetting(layout.tourState);
     const key = objectKey(app, objectId);
-    const registration = { app, prefix };
+    const registration = { app, prefix, gone: false };
     if (publish && !problem) objects.set(key, registration);
     else objects.delete(key);
     if (!publish) return () => {};
 
     /**
-     * Forget the object, unless it has been rendered again since.
+     * Note that the object has gone. If it has been rendered again since, it
+     * has a new registration, which this leaves alone.
      */
-    const forget = () => {
-        if (objects.get(key) === registration) objects.delete(key);
+    const leave = () => {
+        registration.gone = true;
     };
 
     /**
@@ -641,12 +647,12 @@ export function followTourState(app, layout, { editing = false } = {}) {
     };
     if (!editing) {
         act();
-        return forget;
+        return leave;
     }
     const timer = setTimeout(act, SETTLE_MS);
     return () => {
         clearTimeout(timer);
-        forget();
+        leave();
     };
 }
 
