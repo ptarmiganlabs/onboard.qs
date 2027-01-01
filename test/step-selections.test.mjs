@@ -383,6 +383,66 @@ for (const [field, value, selected, missing, named = field] of VALUES) {
     });
 }
 
+/** Texts that Qlik reads as something else, in quotes too, each with one much like it. */
+const ODD_TEXTS = [
+    ...['(blank)', '[blank)', '(a|b)', 'a', 'b', '((a))', '(a*b)', 'a-b', "(it's)", '(5)', '5'],
+    ...['("q")', '(x^2)', '(x-2)', '($(v))', '=1+1', '=x', '[c]', 'c', '[c];d', '(a;b)', '()'],
+    ...['[q"r]', '[q""r]'],
+    ...[' lead', 'trail ', 'blank', '#'],
+];
+
+/** One of them as the result of a formula, so nothing in it is read as an action's own. */
+const asFormula = (text) => `='${text.replaceAll("'", "''").replaceAll('$(', () => "$' & '(")}'`;
+
+test('a value with a text that Qlik reads as a group, an expression or a quote is found', async () => {
+    const inOneList = ODD_TEXTS.filter((text) => !/;|^[ =]| $/.test(text)).slice(0, 20);
+    for (const user of [[], ['#']]) {
+        for (const text of [...ODD_TEXTS, '(none)', '(nope|a)', '(BLANK)', '=y', '[zz]']) {
+            runner.reset();
+            useApp({ tables: [{ Code: ODD_TEXTS }] });
+            if (user.length > 0) app.user.select('Code', user);
+            const before = app.selected();
+            const actions = [selectMatching('Code', asFormula(`'${text.replaceAll("'", "''")}'`))];
+            if (!/;|^ | $/.test(text)) actions.push(selectValues('Code', asFormula(text)));
+            for (const action of actions) {
+                await startWith(action);
+                const has = ODD_TEXTS.includes(text);
+                assert.deepEqual(app.selected(), has ? { Code: text } : before, text);
+                if (has) assert.deepEqual(takeWarnings(), [], text);
+                else assertWarned(/the search finds nothing in the field|the field has no value/);
+                await close();
+                assert.deepEqual(app.selected(), before, text);
+            }
+        }
+    }
+    useApp({ tables: [{ Code: ODD_TEXTS }] });
+    await startWith(selectValues('Code', inOneList.join(';')));
+    assert.deepEqual(app.selected(), { Code: inOneList.join(', ') });
+    assert.deepEqual(takeWarnings(), []);
+});
+
+test('a search that starts with a bracket, or has a space at an end, finds the text as written', async () => {
+    for (const [search, selected] of [
+        ['[c]', '[c]'],
+        ['[c', undefined],
+        ['[zz]', undefined],
+        ['[c*', '[c], [c];d'],
+        ['[blank)', '[blank)'],
+        ['[q"r]', '[q"r]'],
+        ['[q""r]', '[q""r]'],
+    ]) {
+        runner.reset();
+        useApp({ tables: [{ Code: ODD_TEXTS }] });
+        app.user.select('Code', ['#']);
+        await startWith(selectMatching('Code', search));
+        assert.deepEqual(app.selected(), { Code: selected ?? '#' }, search);
+        if (selected) assert.deepEqual(takeWarnings(), [], search);
+        else assertWarned(/the search finds nothing in the field/);
+        await close();
+        assert.deepEqual(app.selected(), { Code: '#' });
+    }
+});
+
 test('a value is found by its text before its number', async () => {
     useApp({
         tables: [

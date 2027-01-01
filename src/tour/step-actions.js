@@ -24,6 +24,7 @@ import {
     findValues,
     findsAnything,
     putSelectionsBack,
+    readSearch,
     readSelections,
     sameElements,
     selectedFields,
@@ -559,23 +560,15 @@ async function changeSelections(
 }
 
 /**
- * Select values in a field, instead of what is selected in it.
+ * Select values that were found in a field, instead of what is selected in it.
  *
- * @param {object} action - The action.
- * @param {string} action.field - Name of the field.
- * @param {string|number|boolean} action.value - The values, separated by `;`, or a formula.
+ * @param {{name: string, handle: object}} field - The field, from getField().
+ * @param {number[]} elements - The values, as the engine numbers them.
  * @param {ActionContext} context - What the action runs in.
  *
- * @returns {Promise<void>} Resolves once they are selected. Rejects if none can be.
+ * @returns {Promise<void>} Resolves once they are selected. Rejects if the engine refuses.
  */
-async function selectValues({ field, value }, context) {
-    const { app, warn } = context;
-    const wanted = await wantedValues(value, app);
-    const { name, handle } = await getField(app, field);
-    const { elements, missing } = await findValues(app, name, wanted);
-    if (elements.length === 0) {
-        throw new Error(`the field has no value ${listed(missing)}`);
-    }
+async function selectElements({ name, handle }, elements, context) {
     await changeSelections(context, () => selectInstead(handle, elements), {
         /**
          * Whether the field always has one selected value, and has the right
@@ -594,6 +587,27 @@ async function selectValues({ field, value }, context) {
                     sameElements(one.elements, elements)
             ),
     });
+}
+
+/**
+ * Select values in a field, instead of what is selected in it.
+ *
+ * @param {object} action - The action.
+ * @param {string} action.field - Name of the field.
+ * @param {string|number|boolean} action.value - The values, separated by `;`, or a formula.
+ * @param {ActionContext} context - What the action runs in.
+ *
+ * @returns {Promise<void>} Resolves once they are selected. Rejects if none can be.
+ */
+async function selectValues({ field, value }, context) {
+    const { app, warn } = context;
+    const wanted = await wantedValues(value, app);
+    const { name, handle } = await getField(app, field);
+    const { elements, missing } = await findValues(app, name, wanted);
+    if (elements.length === 0) {
+        throw new Error(`the field has no value ${listed(missing)}`);
+    }
+    await selectElements({ name, handle }, elements, context);
     if (missing.length > 0) warn(`the field has no value ${listed(missing)}`);
 }
 
@@ -610,13 +624,20 @@ async function selectValues({ field, value }, context) {
  */
 async function selectMatching({ field, value }, context) {
     const { app } = context;
-    const { text: search } = await resolveDual(value, app);
-    if (search.trim() === '') throw new Error('it has nothing to search for');
+    const { text: written } = await resolveDual(value, app);
+    if (written.trim() === '') throw new Error('it has nothing to search for');
+    const search = readSearch(written);
     const { name, handle } = await getField(app, field);
-    if (!(await findsAnything(app, name, search))) {
-        throw new Error('the search finds nothing in the field');
+    const nothing = 'the search finds nothing in the field';
+    if (search.isExact) {
+        // Not by select(): with `'(a|b)'` or `'=1'` that finds other values
+        const { elements } = await findValues(app, name, [{ text: search.text }]);
+        if (elements.length === 0) throw new Error(nothing);
+        await selectElements({ name, handle }, elements, context);
+        return;
     }
-    await changeSelections(context, () => handle.select(search));
+    if (!(await findsAnything(app, name, search))) throw new Error(nothing);
+    await changeSelections(context, () => handle.select(search.query));
 }
 
 /**

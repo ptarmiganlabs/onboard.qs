@@ -21,6 +21,10 @@
  *   clears the field. A search selects possible values if it finds any. In
  *   double quotes it is the same search, in single quotes an exact value. The
  *   search of a set modifier knows no quotes.
+ * - Also in single quotes, and in a set modifier, a text in parentheses is a
+ *   group of searches, and one that starts with "=" an expression.
+ * - When selecting, a bracket at the start is a quote, unless more follows
+ *   after the closing one.
  * - A field with "always one selected value" answers false for several values
  *   or none, and for the value it already has, unless that comes from a list
  *   object or is sent twice.
@@ -575,7 +579,7 @@ export function selectionApp({
             }
         }
         const text = search.trim();
-        if (/^\(.*\)$/s.test(text)) {
+        if (/^\(.+\)$/s.test(text)) {
             const parts = text.slice(1, -1).split('|');
             return new Set(parts.flatMap((part) => [...find(field, part)]));
         }
@@ -593,6 +597,8 @@ export function selectionApp({
             .replaceAll(/[\\^$.+()[\]{}|]/g, '\\$&')
             .replaceAll('*', '.*')
             .replaceAll('?', '.');
+        // What it stands for isn't known, but not for itself
+        if (text.includes('^') && text !== '^') return new Set();
         const regex = new RegExp(`^${pattern}$`, 'isu');
         return among((value) => regex.test(value.text));
     }
@@ -606,12 +612,23 @@ export function selectionApp({
      */
     function findAsTyped(field, search) {
         const [, quote, inside] = /^(["'])(.*?)\1?$/s.exec(search) ?? [];
-        if (!quote) return find(field, search);
+        if (!quote) return find(field, search.trim().replace(/^\[([^\]]*)\]?$/s, '$1'));
         const text = inside.replaceAll(quote + quote, quote);
-        if (quote === '"') return find(field, text);
-        return new Set(
-            field.values.keys().filter((element) => field.values[element].text === text)
-        );
+        return quote === '"' ? find(field, text) : findText(field, text);
+    }
+
+    /**
+     * The values of a field that a text in single quotes asks for.
+     *
+     * @param {Field} field - The field.
+     * @param {string} text - The text, without the quotes.
+     * @returns {Set<number>} Their element numbers.
+     */
+    function findText(field, text) {
+        // Still a group, or an expression
+        if (/^(=|\(.+\)$)/s.test(text)) return find(field, text);
+        const element = field.elementWith.get(text);
+        return new Set(element === undefined ? [] : [element]);
     }
 
     /**
@@ -630,7 +647,7 @@ export function selectionApp({
             const elements = new Set(
                 items.flatMap(({ kind, value }) => {
                     if (kind === 'search') return [...find(field, value)];
-                    if (kind !== 'number') return field.elementWith.get(value) ?? [];
+                    if (kind !== 'number') return [...findText(field, value)];
                     return [...field.values.keys()].filter(
                         (element) => field.values[element].number === Number(value)
                     );

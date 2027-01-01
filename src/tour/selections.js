@@ -447,6 +447,23 @@ export async function putSelectionsBack(app, fields) {
 const inQuotes = (text) => `'${text.replaceAll("'", "''").replaceAll('$(', () => "$' & '(")}'`;
 
 /**
+ * A text as one of the values in a set modifier.
+ *
+ * In quotes, a text in parentheses is read as a group of searches all the
+ * same, and one that starts with `=` as an expression. So any character will do
+ * for the first of those, and for a `^`, which has a meaning of its own in a
+ * search. That can find other values too.
+ *
+ * @param {string} text - The text, without `$(`.
+ *
+ * @returns {string} What finds it.
+ */
+const inSet = (text) =>
+    text.startsWith('=') || (text.startsWith('(') && text.endsWith(')'))
+        ? `"?${text.slice(1).replaceAll('^', '?').replaceAll('"', '""')}"`
+        : inQuotes(text);
+
+/**
  * A number as it is written in an expression, without a decimal sign, which
  * depends on the app's settings.
  *
@@ -543,9 +560,10 @@ export async function findValues(app, field, wanted) {
         });
     };
 
-    // The fast way: a set of texts, and of ranges for the numbers
+    // The fast way: a set of texts, and of ranges for the numbers. What it finds
+    // is compared with the texts, so it may find too much
     const set = wanted.flatMap(({ text, number }) => [
-        ...(text.includes('$(') ? [] : [inQuotes(text)]),
+        ...(text.includes('$(') ? [] : [inSet(text)]),
         ...(number === undefined ? [] : [`">=${number}<=${number}"`]),
     ]);
     if (set.length > 0) {
@@ -571,20 +589,32 @@ export async function findValues(app, field, wanted) {
 }
 
 /**
- * Take the quotes off a search. In a filter pane, `"New York"` is the same
- * search without them, and `'x*y'` only finds the value with that very text.
- * The last quote can be left out.
+ * Read a search as a filter pane does. There, `"New York"` is the same search
+ * without the quotes, and `'x*y'` looks for that very text. The last quote can
+ * be left out.
  *
  * @param {string} search - The search, as written in a filter pane.
  *
- * @returns {{text: string, isExact: boolean}} What is searched for, and whether the value has to be
- *   exactly that.
+ * @returns {{text: string, isExact: boolean, query: string}} What is searched for, whether the
+ *   value has to be exactly that, and what to select with if it doesn't.
  */
-function withoutQuotes(search) {
+export function readSearch(search) {
     const quote = search[0];
-    if (quote !== '"' && quote !== "'") return { text: search, isExact: false };
+    if (quote !== '"' && quote !== "'") {
+        // A bracket at the start would work as a quote, and a space at either
+        // end would count here, but not when selecting
+        const query =
+            !search.startsWith('=') && /^[\s[]|\s$/.test(search)
+                ? `"${search.replaceAll('"', '""')}"`
+                : search;
+        return { text: search, isExact: false, query };
+    }
     const text = search.slice(1, search.length > 1 && search.endsWith(quote) ? -1 : undefined);
-    return { text: text.replaceAll(quote + quote, () => quote), isExact: quote === "'" };
+    return {
+        text: text.replaceAll(quote + quote, () => quote),
+        isExact: quote === "'",
+        query: search,
+    };
 }
 
 /**
@@ -619,24 +649,21 @@ const findsInList = (app, field, search) =>
  *
  * @param {object} app - The app.
  * @param {string} field - The field's name.
- * @param {string} search - The search, as written in a filter pane.
+ * @param {{text: string, query: string}} search - The search, from readSearch(). Not for an exact
+ *   text, which findValues() finds.
  *
  * @returns {Promise<boolean>} False also for a search that the engine can't read.
  */
-export async function findsAnything(app, field, search) {
+export async function findsAnything(app, field, { text, query }) {
     const name = inBrackets(field);
-    const { text, isExact } = withoutQuotes(search);
     // Only in a formula does a search expand variables. Here the engine would
     // do it in any search, so let any character stand for the "$"
-    const hidesDollar = !search.startsWith('=') && text.includes('$(');
-    const element =
-        isExact && !hidesDollar
-            ? inQuotes(text)
-            : `"${(hidesDollar ? text.replaceAll('$(', () => '?(') : text).replaceAll('"', '""')}"`;
+    const hidesDollar = !query.startsWith('=') && text.includes('$(');
+    const element = `"${(hidesDollar ? text.replaceAll('$(', () => '?(') : text).replaceAll('"', '""')}"`;
     const expression = `Count({1<${name}={${element}}>} distinct ${name})`;
     const result = await withRetries(async () => app.evaluateEx(expression));
-    logger.debug(`The search ${search} finds ${result?.qText} values in ${field}`);
+    logger.debug(`The search ${query} finds ${result?.qText} values in ${field}`);
     if (!(result?.qNumber > 0)) return false;
     // That can be a value with another character instead of the "$"
-    return !hidesDollar || findsInList(app, field, search);
+    return !hidesDollar || findsInList(app, field, query);
 }
