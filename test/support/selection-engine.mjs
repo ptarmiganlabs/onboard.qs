@@ -9,18 +9,29 @@
  * - Calls are handled in the order they are made, at once. Only the answers
  *   come later. A call that reads something and is under way when something
  *   changes fails with error 15. One that changes something never does.
- * - Selecting values that are all excluded clears the selections in the way.
- *   A locked field, or one with "always one selected value", is not cleared:
- *   the engine answers false, and nothing changes.
+ * - Selecting values that are all excluded clears the selections in the way:
+ *   in the order the fields were loaded in, until the rest can be seen with
+ *   the new values. A locked field, or one with "always one selected value",
+ *   is not cleared: if it is in the way, the engine answers false, and nothing
+ *   changes.
+ * - lowLevelSelect() with one value clears the field and answers true, if that
+ *   is the field's only selected value that is still possible. A list object
+ *   keeps it, and so does sending the value twice.
  * - Selecting nothing, or with a search that finds nothing, answers true and
  *   clears the field. A search selects possible values if it finds any. In
  *   double quotes it is the same search, in single quotes an exact value. The
  *   search of a set modifier knows no quotes.
- * - A field with "always one selected value" answers false for the value it
- *   already has, for several values or none, and for an excluded value.
+ * - A field with "always one selected value" answers false for several values
+ *   or none, and for the value it already has, unless that comes from a list
+ *   object or is sent twice.
+ *   An excluded value clears what is in the way, as in any other field.
+ * - Locking answers false for a field that is locked already, and for one in
+ *   which nothing is selected.
  * - clearAll() covers every alternate state. It does nothing, without saying
  *   so, if the values it has to leave exclude each other.
- * - A bookmark replaces locked selections too, and brings its own locks. It
+ * - A bookmark replaces locked selections too, and brings its own locks. A
+ *   field with "always one selected value" keeps its value, unless the bookmark
+ *   has one for it, and what can't be seen with it is left out. A bookmark
  *   leaves a variable alone that holds a formula, or held one when it was
  *   saved. After it, getRawContent() still gives what was set before.
  * - While a selection is open in a chart, selecting fails with error 6003.
@@ -29,10 +40,9 @@
  * An object has one layout object, which is updated each time anyone asks for
  * it, as in the Sense client.
  *
- * What is not measured but assumed: which of several selections in the way
- * are cleared. Here it is each that excludes the new values on its own, and
- * then the oldest. Also that an ordinary field refuses values that exclude
- * the one of a field that always has one, and that the latter goes by state.
+ * What is not measured but assumed: that a calculated field comes after all
+ * others when selections are cleared, and that a field always has one value by
+ * state.
  * The search in a list finds what selecting with it does, while the engine's
  * also finds single words.
  * Expressions are read and calculated, but only with the
@@ -734,6 +744,20 @@ export function selectionApp({
         [...selections.get(state).values()].filter((one) => one.field !== field);
 
     /**
+     * Compare two selections by the order in which the script loads their fields.
+     *
+     * @param {{field: Field}} a - The one.
+     * @param {{field: Field}} b - The other.
+     * @returns {number} Below zero if a comes first. A calculated field comes last.
+     */
+    const byLoadOrder = (a, b) => {
+        const names = [...fields.keys()];
+        const placeOf = ({ field }) =>
+            fields.has(field.name) ? names.indexOf(field.name) : Infinity;
+        return placeOf(a) === placeOf(b) ? 0 : placeOf(a) - placeOf(b);
+    };
+
+    /**
      * Whether a field always has one selected value.
      *
      * @param {string} state - The state.
@@ -758,9 +782,7 @@ export function selectionApp({
         const others = othersThan(state, field);
         const fits = (among) => goTogether(field, elements, among);
         if (hasAlwaysOne(state, field)) {
-            if (elements.length !== 1 || now?.elements.has(elements[0]) || !fits(others)) {
-                return false;
-            }
+            if (new Set(elements).size !== 1 || now?.elements.has(elements[0])) return false;
         }
         if (elements.length === 0) {
             chosen.delete(field.name);
@@ -770,11 +792,8 @@ export function selectionApp({
             const isHeld = (one) => one.locked || hasAlwaysOne(state, one.field);
             const staying = others.filter(isHeld);
             if (!fits(staying)) return false;
-            let free = others.filter((one) => !isHeld(one) && fits([one]));
-            while (!fits([...staying, ...free])) free = free.slice(1);
-            for (const one of others) {
-                if (!isHeld(one) && !free.includes(one)) chosen.delete(one.field.name);
-            }
+            const free = others.filter((one) => !isHeld(one)).sort(byLoadOrder);
+            while (!fits([...staying, ...free])) chosen.delete(free.shift().field.name);
         }
         chosen.set(field.name, {
             field,
@@ -819,12 +838,13 @@ export function selectionApp({
      *
      * @param {string} state - The state.
      * @param {Field} field - The field.
-     * @returns {boolean} False if nothing is selected in it.
+     * @returns {boolean} False if nothing is selected in it, or if it is locked already.
      */
     function lock(state, field) {
         const now = selections.get(state).get(field.name);
-        if (now) now.locked = true;
-        return Boolean(now);
+        if (!now || now.locked) return false;
+        now.locked = true;
+        return true;
     }
 
     /**
@@ -1194,15 +1214,33 @@ export function selectionApp({
     function controls(state, field, name) {
         const label = `${state === DEFAULT ? '' : `${state} `}${field.name}`;
         return {
-            pick: (elements, _toggle, evenLocked) =>
+            pick: (elements, toggle, evenLocked) =>
                 change(
                     name,
-                    `${label} ${elements.length > 20 ? elements.length : elements}`,
+                    `${label} ${elements.length > 20 ? elements.length : [...new Set(elements)]}`,
                     () => {
                         if (elements.some((element) => !field.values[element])) {
                             throw engineError(8, 'Invalid parameters');
                         }
-                        return select(state, field, elements, evenLocked);
+                        const had = selections.get(state).get(field.name)?.elements ?? new Set();
+                        const wanted = toggle
+                            ? [
+                                  ...[...had].filter((element) => !elements.includes(element)),
+                                  ...elements.filter((element) => !had.has(element)),
+                              ]
+                            : elements;
+                        const isOne = new Set(elements).size === 1;
+                        if (toggle || !isOne || !had.has(elements[0])) {
+                            return select(state, field, wanted, evenLocked);
+                        }
+                        // One value that is selected already
+                        const isKept = name !== 'lowLevelSelect' || elements.length > 1;
+                        const { locked } = selections.get(state).get(field.name);
+                        if (hasAlwaysOne(state, field)) return isKept && (!locked || evenLocked);
+                        const others = othersThan(state, field);
+                        const shown = [...had].filter((one) => goTogether(field, [one], others));
+                        const isOnlyOne = shown.length === 1 && shown[0] === elements[0];
+                        return select(state, field, isOnlyOne && !isKept ? [] : wanted, evenLocked);
                     }
                 ),
             lock: () => change('lock', label, () => lock(state, field)),
@@ -1409,12 +1447,22 @@ export function selectionApp({
                 if (!bookmarks.has(id)) return false;
                 const { chosen, items } = bookmarks.get(id);
                 for (const [state, now] of selections) {
+                    const isHeld = (one) => one.locked || hasAlwaysOne(state, one.field);
                     const next = new Map(
                         [...(chosen.get(state) ?? [])].map(([name, one]) => [name, { ...one }])
                     );
                     for (const [name, one] of now) {
-                        if (hasAlwaysOne(state, one.field) && !next.has(name)) next.set(name, one);
+                        if (!hasAlwaysOne(state, one.field)) continue;
+                        const other = next.get(name);
+                        if (other?.elements.size !== 1) next.set(name, { ...one, locked: false });
                     }
+                    // What can't be seen with the rest is left out, as when selecting
+                    const free = [...next.values()].filter((one) => !isHeld(one)).sort(byLoadOrder);
+                    const fits = () => {
+                        const all = [...next.values()];
+                        return all.every((one) => goTogether(one.field, one.elements, all));
+                    };
+                    while (free.length > 0 && !fits()) next.delete(free.shift().field.name);
                     selections.set(state, next);
                 }
                 for (const { qName, qValue } of items) {

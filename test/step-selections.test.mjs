@@ -244,6 +244,23 @@ test('selecting what is selected already counts too, so what the user does next 
     assert.deepEqual(app.selected(), { Region: 'North' });
 });
 
+test('selecting a value that is the only one left selected keeps it, and does not clear the field', async () => {
+    for (const chosen of [['North'], ['North', 'South']]) {
+        runner.reset();
+        useApp();
+        app.user.select('Region', chosen);
+        // Only North has the year 2024, so South is excluded
+        app.user.select('Year', ['2024']);
+        app.user.select('Year', ['2024'], 'Compare');
+        const before = app.selected();
+        await startWith(selectValues('Region', 'North'), selectValues('Year', '=Min(Year)'));
+        assert.deepEqual(app.selected(), { ...before, Region: 'North' });
+        await close();
+        assert.deepEqual(app.selected(), before);
+        assert.deepEqual(takeWarnings(), []);
+    }
+});
+
 test('an app without alternate states works the same', async () => {
     useApp({ states: [] });
     app.getAppLayout = async () => ({});
@@ -625,6 +642,17 @@ test('selecting the one value such a field already has is no problem, and change
     assert.deepEqual(app.selected(), { Region: 'North', Year: '2024' });
 });
 
+test('such a field takes a value that another selection excludes, which clears that one', async () => {
+    app.user.alwaysOne('Region', 'North');
+    app.user.select('Product', ['Hats']);
+    const before = app.selected();
+    await startWith(selectValues('Region', 'South'));
+    assert.deepEqual(app.selected(), { Region: 'South' });
+    await close();
+    assert.deepEqual(app.selected(), before);
+    assert.deepEqual(takeWarnings(), []);
+});
+
 test('the same value in an alternate state does not count as the one a field already has', async () => {
     app.user.alwaysOne('Region', 'South', 'Compare');
     await startWith(selectValues('Region', 'South'));
@@ -652,7 +680,7 @@ test('a put-back that only meets a field with the right value already says nothi
     app.user.alwaysOne('Region', 'North');
     await startWith(selectValues('Year', '2024'));
     await close();
-    assert.ok(app.changes.includes('lowLevelSelect Region 0 refused'));
+    assert.ok(app.changes.includes('lowLevelSelect Region 0'));
     assert.deepEqual(takeWarnings(), []);
 });
 
@@ -663,9 +691,12 @@ test('two such fields that exclude each other after a bookmark get their values 
     const before = app.selected();
     // No row has both. So clearing all does nothing, and the first of the two
     // can't be selected until the second is
-    app.saveBookmark('b1', { select: { Left: ['1'], Right: ['z'], Product: ['Hats'] } });
+    app.saveBookmark('b1', {
+        select: { Left: ['1'], Right: ['z'], Product: ['Hats'] },
+        locked: ['Product'],
+    });
     await startWith(applyBookmark('b1'), clearAll);
-    assert.deepEqual(app.selected(), { Left: '1', Right: 'z', Product: 'Hats' });
+    assert.deepEqual(app.selected(), { Left: '1', Right: 'z', Product: 'Hats (locked)' });
     assertWarned(/kept these from being cleared: Left, Right, Product$/);
     await close();
     assert.deepEqual(app.selected(), before);

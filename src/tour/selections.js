@@ -92,8 +92,8 @@ const inBrackets = (name) => (name.startsWith('=') ? name : `[${name.replaceAll(
  * @param {object} app - The app.
  * @param {string} state - The state.
  *
- * @returns {Promise<Array<Omit<SelectedField, 'elements'|'select'|'lock'>>>} Its fields, in the order
- *   they were selected in.
+ * @returns {Promise<Array<Omit<SelectedField, 'elements'|'select'|'lock'>>>} Its fields, in the
+ *   engine's order, which isn't that of selecting.
  */
 const readBar = (app, state) =>
     withRetries(() =>
@@ -222,6 +222,23 @@ function calculatedField(app, state, formula) {
 }
 
 /**
+ * Select values in a field instead of what is selected in it.
+ *
+ * A single value is sent twice. Sent once, it clears the field if it is the
+ * only one selected there that is still possible, and the engine answers true.
+ *
+ * @param {object} field - The engine's object for the field.
+ * @param {number[]} elements - The values, as the engine numbers them.
+ * @param {boolean} [lockedToo] - Whether to do it in a locked field too.
+ *
+ * @returns {Promise<boolean>} False if the engine refuses.
+ */
+export async function selectInstead(field, elements, lockedToo = false) {
+    const sent = elements.length === 1 ? [elements[0], elements[0]] : elements;
+    return field.lowLevelSelect(sent, false, lockedToo);
+}
+
+/**
  * Get what selects values in a field, and locks it.
  *
  * @param {object} app - The app.
@@ -246,7 +263,7 @@ async function controlsOf(app, state, name) {
         select: async (elements) =>
             calculated
                 ? field.selectListObjectValues(LIST_PATH, elements, false, true)
-                : field.lowLevelSelect(elements, false, true),
+                : selectInstead(field, elements, true),
         /**
          * Lock the field.
          *
@@ -348,10 +365,10 @@ async function differingFields(app, fields) {
  * the user or a later tour does can come in between. A locked field is
  * cleared too, and locked again at the end.
  *
- * Fields with "always one selected value" come first: they refuse a value that
- * another selection excludes, while an ordinary field doesn't. Two of them can
- * be in each other's way, and keep everything from being cleared, so that is
- * done once for each of them.
+ * Fields with "always one selected value" come first: if they came later,
+ * getting their value could clear another field. Two of them can be in each
+ * other's way, and keep everything from being cleared, so that is done once
+ * for each of them.
  *
  * @param {object} app - The app.
  * @param {SelectedField[]} fields - What was selected.
@@ -396,13 +413,13 @@ export async function putSelectionsBack(app, fields) {
 
     const left = [];
     for (const [field, answer] of answers) {
-        // False is also the answer for an "always one" field that already had
-        // the value, so look. Not if a later put-back has taken over
-        if ((await answer) !== false || putBacksSent.get(app) !== turn) continue;
-        if (!sameElements(await readElements(app, field), field.elements)) left.push(field.name);
+        if ((await answer) === false) left.push(field.name);
     }
     for (const [field, answer] of locks) {
-        if ((await answer) === false) left.push(`the lock of ${field.name}`);
+        // False is also the answer for a field that was never unlocked, because
+        // clearing did nothing. Then the comparison below tells
+        if ((await answer) === false && alwaysOne.length < 2)
+            left.push(`the lock of ${field.name}`);
     }
     if (alwaysOne.length > 1 && left.length === 0) {
         const differing = await differingFields(app, fields);

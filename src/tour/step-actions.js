@@ -27,6 +27,7 @@ import {
     readSelections,
     sameElements,
     selectedFields,
+    selectInstead,
 } from './selections';
 import { putBacksDone } from './undo-log';
 import { TimeoutError, withTimeout } from './with-timeout';
@@ -575,10 +576,10 @@ async function selectValues({ field, value }, context) {
     if (elements.length === 0) {
         throw new Error(`the field has no value ${listed(missing)}`);
     }
-    await changeSelections(context, () => handle.lowLevelSelect(elements, false), {
+    await changeSelections(context, () => selectInstead(handle, elements), {
         /**
          * Whether the field always has one selected value, and has the right
-         * one: the engine would refuse to select that again.
+         * one. Then there is nothing to change, also if it is locked.
          *
          * @param {Array<import('./selections').SelectedField>} fields - What is selected.
          *

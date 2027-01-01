@@ -163,7 +163,10 @@ function installApp(contents) {
         },
         abortModal: async () => true,
         clearAll: async () => select([]),
-        getField: async () => ({ lowLevelSelect: select, clear: () => select([]) }),
+        getField: async () => ({
+            lowLevelSelect: (elements) => select([...new Set(elements)]),
+            clear: () => select([]),
+        }),
     };
 }
 
