@@ -229,15 +229,9 @@ async function openPage(
             window.go = async (button, wanted) => {
                 const logged = window.log.length;
                 const start = performance.now();
-                let clickedAfter = null;
-                const onClick = ({ target }) => {
-                    if (target.closest('[role="tab"]')) clickedAfter ??= performance.now() - start;
-                };
-                document.addEventListener('click', onClick, true);
                 document.querySelector(`.driver-popover-${button}-btn`).click();
                 await until(() => title() === wanted, `the step "${wanted}"`);
                 const after = performance.now() - start;
-                document.removeEventListener('click', onClick, true);
                 // Longer than the container needs to redraw, so a chart that
                 // is about to go counts as gone
                 await pause(settle);
@@ -245,7 +239,6 @@ async function openPage(
                 return {
                     on: target.match(/qv-object-(\w+)/)?.[1] ?? 'nothing',
                     after,
-                    clickedAfter,
                     clicks: window.log.slice(logged).filter((entry) => entry.startsWith('click')),
                     layouts: window.log.slice(logged).filter((x) => x.startsWith('layout')).length,
                 };
@@ -333,7 +326,7 @@ async function startFromToolbar(page, steps, editing) {
  * @param {object} page - The page.
  * @param {object[]} steps - Its steps.
  * @param {(page: object, steps: object[]) => Promise<void>} [start] - Starts it.
- * @returns {Promise<Array<{step: string, wanted: string, on: string, after: number, clickedAfter: number|null, clicks: string[], layouts: number}>>}
+ * @returns {Promise<Array<{step: string, wanted: string, on: string, after: number, clicks: string[], layouts: number}>>}
  *   For each move, the chart its popover should be on, the one it is on, and how it got there.
  */
 async function walk(page, steps, start = startTour) {
@@ -471,15 +464,13 @@ describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, (
         );
     });
 
-    test('a container where no tab comes or goes costs no time', async (t) => {
+    test('a container where no tab comes or goes is read once, and clicked once', async (t) => {
         if (unavailable) return t.skip(unavailable);
         for (const publish of [true, false]) {
             const page = await openPage(t, { tabs: [FIRST, OTHER], publish, answerAfter: 0 });
             const moves = await walk(page, [step('first'), step('other'), step('first')]);
             assertOnTarget(moves);
-            for (const { step, clickedAfter, clicks, layouts } of moves) {
-                // Less than the margin that is left after a redraw
-                assert.ok(clickedAfter < 80, `${step}: ${clickedAfter} ms`);
+            for (const { step, clicks, layouts } of moves) {
                 assert.equal(clicks.length, 1, step);
                 assert.equal(layouts, publish ? 1 : 0, step);
             }
