@@ -81,17 +81,21 @@ export const SETTLE_MS = 2000;
  */
 export const RETRY_PAUSES_MS = [0, 50, 100, 200];
 
-/** The engine's error code for a call it dropped (LOCERR_GENERIC_ABORTED). */
-const ABORTED = 15;
-
 /**
- * The error codes of an answer that another try won't change: no access
- * (LOCERR_GENERIC_ACCESS_DENIED), and no such variable, which enigma.js has a
- * code of its own for.
+ * The error codes for a variable that isn't there: the engine's own
+ * (LOCERR_GENERIC_NOT_FOUND), and the one enigma.js has for it.
  *
  * @type {number[]}
  */
-const FINAL_CODES = [5, 2, -2];
+const NOT_FOUND_CODES = [2, -2];
+
+/**
+ * The error codes of an answer that another try won't change: no access
+ * (LOCERR_GENERIC_ACCESS_DENIED), and no such variable.
+ *
+ * @type {number[]}
+ */
+const FINAL_CODES = [5, ...NOT_FOUND_CODES];
 
 /** Between the parts of the state text: the control character "unit separator". */
 const SEPARATOR = '\u001f';
@@ -266,16 +270,17 @@ async function areFree(app, names) {
  * @param {string} name - The variable's name.
  *
  * @returns {Promise<object|null>} The variable, or null if there is none with that name. Rejects
- *   with a NameTakenError if the app has one of its own, or if the engine keeps dropping the call.
+ *   with a NameTakenError if the app has one of its own, or with the engine's error if it can't be
+ *   looked up.
  */
 async function findOwn(app, name) {
     let variable;
     try {
         variable = await withRetries(async () => app.getVariableByName(name));
     } catch (err) {
-        // enigma.js rejects for a name without a variable. A dropped call
-        // says nothing about the name
-        if (codeOf(err) === ABORTED) throw err;
+        // Any other error, such as that of a dropped call, says nothing about
+        // the name
+        if (!NOT_FOUND_CODES.includes(codeOf(err))) throw err;
     }
     if (!variable) return null;
     const properties = await withRetries(async () => variable.getProperties());

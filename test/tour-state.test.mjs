@@ -410,6 +410,30 @@ test("a variable of ours is not taken for the app's when its lookup is dropped",
     assert.deepEqual(published(), ['Demo', 't1', '1', '1', '1']);
 });
 
+test("a lookup that fails for another reason does not make a variable of ours the app's", async () => {
+    await renderAndSettle();
+    const { id, session } = app;
+    app = Object.assign(newApp(), { id });
+    Object.assign(app.session, session);
+    runner.extensionState.app = app;
+    log.length = 0;
+
+    const { getVariableByName } = app;
+    app.getVariableByName = async () => {
+        throw Object.assign(new Error('Access denied'), { code: 5 });
+    };
+    render();
+    await start([step('One')]);
+    await runner.clickNext();
+    assert.deepEqual(log, []);
+    assert.equal(runner.logger.warnings.length, 1);
+    assert.doesNotMatch(runner.logger.warnings[0], /already uses the name/);
+
+    app.getVariableByName = getVariableByName;
+    await start([step('One')]);
+    assert.deepEqual(published(), ['Demo', 't1', '1', '1', '1']);
+});
+
 test('variables that come at a later attempt do not get a step the tour has left', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const create = app.createSessionVariable;
