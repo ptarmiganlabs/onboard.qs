@@ -20,8 +20,9 @@ import { waitForRedraw, waitForTarget } from './wait-for-redraw';
  * @param {string} context.platformType - 'client-managed' or 'cloud'.
  * @param {() => boolean} context.isWanted - Whether the preview is still to be shown.
  * @param {string} context.label - Names the step in the log.
- * @param {(change: import('./undo-log').Change) => void} context.note - Told about each change
- *   right before it is made, so the caller can put it back when the preview closes.
+ * @param {(change: import('./undo-log').Change) => () => void} context.note - Told about each change
+ *   right before it is made, so the caller can put it back when the preview closes. What it returns
+ *   takes the note back.
  * @param {ReturnType<typeof import('./tour-state').openTourState>} [context.tourState] - Publishes
  *   the state (#365). The caller ends it when the preview closes. Null if nothing is published.
  * @param {() => Promise<import('./tour-state').PublishedStep>} [context.readPosition] - Gives what to
@@ -41,7 +42,7 @@ export async function prepareStepPreview(
         if (!isWanted()) return;
         published = tourState.publish(position);
     }
-    const ran = await runStepActions(step, { app, isWanted, label, note });
+    const ran = await runStepActions(step, { app, isWanted, label, note, tourState });
     // Everything below reads layouts, which are the old ones until then
     if (published) await tourState.answered();
     if ((!ran && !published) || !isWanted()) return;

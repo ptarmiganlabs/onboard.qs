@@ -1,5 +1,5 @@
 /**
- * What the tests of step actions share (#363, #364): the real tour runner,
+ * What the tests of step actions share (#363, #364, #366): the real tour runner,
  * bundled with esbuild and the stand-ins test/tour-runner.test.mjs uses, and
  * a fake Qlik app that records what is done to its variables.
  */
@@ -39,7 +39,9 @@ export async function loadTourRunner() {
                 `export { handleAutoStart, endAutoStartVisit } from ${JSON.stringify(path.join(tourDir, 'tour-helpers.js'))};`,
                 `export * from ${JSON.stringify(path.join(tourDir, 'step-actions.js'))};`,
                 `export { waitForRedraw } from ${JSON.stringify(path.join(tourDir, 'wait-for-redraw.js'))};`,
-                `export { listVariables } from ${JSON.stringify(path.join(tourDir, 'variable-list.js'))};`,
+                `export * from ${JSON.stringify(path.join(tourDir, 'app-lists.js'))};`,
+                `export * from ${JSON.stringify(path.join(tourDir, 'engine-calls.js'))};`,
+                `export * from ${JSON.stringify(path.join(tourDir, 'selections.js'))};`,
                 `export { extensionState } from ${JSON.stringify(path.join(root, 'src', 'util', 'extension-state.js'))};`,
                 `export * from ${JSON.stringify(fakeDriverPath)};`,
                 `export { createUndoLog, putBacksDone } from ${JSON.stringify(path.join(tourDir, 'undo-log.js'))};`,

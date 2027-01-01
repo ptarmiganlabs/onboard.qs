@@ -370,16 +370,44 @@ test('When the tour ends shows only for a tour with step actions, and defaults t
     assert.equal(whenTourEnds.show({}), false);
 });
 
-test('Step Actions shows what the step does, as plain text (#363)', () => {
+test('Step Actions shows what the step does, as plain text (#363, #366)', () => {
     const summary = find(section.toursSection(), 'actionsSummary');
     assert.equal(summary.component, 'text');
     assert.match(summary.label({ popoverTitle: 'One' }), /^No actions\./);
+    const texts = [
+        // Look-alikes, so a search can be read and nothing is taken for HTML
+        [
+            { type: 'setVariable', variable: '<b>vYear</b>', value: '=Max(Year)' },
+            'Set ‹b›vYear‹/b› to =Max(Year)',
+        ],
+        [
+            { type: 'selectValues', field: 'Region', value: 'North; South' },
+            'Select North; South in Region',
+        ],
+        [
+            { type: 'selectMatching', field: 'Year', value: '>=2025' },
+            'Select values matching ›=2025 in Year',
+        ],
+        [{ type: 'clearField', field: 'Region' }, 'Clear Region'],
+        [{ type: 'clearAll' }, 'Clear all selections'],
+        [
+            { type: 'applyBookmark', bookmarkId: 'bm1', bookmarkName: 'Top <i>10</i>' },
+            'Apply bookmark Top ‹i›10‹/i›',
+        ],
+    ];
+    for (const [action, text] of texts) {
+        assert.equal(summary.label({ actions: [action] }), `1. ${text}`);
+    }
     assert.equal(
-        summary.label({
-            actions: [{ type: 'setVariable', variable: '<b>vYear</b>', value: '=Max(Year)' }],
-        }),
-        '1. Set bvYear/b to =Max(Year)'
+        summary.label({ actions: texts.map(([action]) => action) }),
+        texts.map(([, text], i) => `${i + 1}. ${text}`).join(' ')
     );
+});
+
+test('the help for When the tour ends covers selections as well as variables (#366)', () => {
+    const { description } = find(section.toursSection(), 'whenTourEnds');
+    assert.match(description, /^What happens to the variables and selections /);
+    assert.match(description, /Put back[^.]* variables [^.]* selections/);
 });
 
 test('Edit in tour editor opens the editor at the step, though no cId is stored (#363)', async () => {

@@ -9,6 +9,8 @@
  * @module tour/engine-calls
  */
 
+import logger from '../util/logger';
+
 /**
  * How long to wait before each new try of a call that failed, in milliseconds.
  * Two objects that create their variables at the same time can make the engine
@@ -77,4 +79,28 @@ export async function withRetries(work) {
         if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
     }
     return work();
+}
+
+/**
+ * Ask the engine something that it only answers through an object. The object
+ * is a session object, which is never saved in the app, and is removed again.
+ *
+ * @template T
+ * @param {object} app - The app.
+ * @param {object} definition - The object's properties.
+ * @param {(object: object) => Promise<T>} ask - Asks the object.
+ *
+ * @returns {Promise<T>} What it answers.
+ */
+export async function askSessionObject(app, definition, ask) {
+    const object = await app.createSessionObject(definition);
+    try {
+        return await ask(object);
+    } finally {
+        // Not awaited: the answer is there, and a failure only leaves an
+        // object behind that goes away with the session
+        (async () => app.destroySessionObject(object.id))().catch((err) =>
+            logger.debug('Could not remove a session object:', err)
+        );
+    }
 }

@@ -33,7 +33,7 @@ import {
     keepsChanges,
     whenTourEndsApplies,
 } from '../tour/when-tour-ends';
-import { listVariables } from '../tour/variable-list';
+import { listVariables } from '../tour/app-lists';
 import {
     SEEN_SCOPE_APP,
     SEEN_SCOPE_HELP,
@@ -564,10 +564,10 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                      * Note a change the step is about to make.
                      *
                      * @param {import('../tour/undo-log').Change} change - The change.
+                     *
+                     * @returns {() => void} Takes the note back.
                      */
-                    note: (change) => {
-                        undoLog.note(0, change);
-                    },
+                    note: (change) => undoLog.note(0, change),
                 })
                     .catch((err) => logger.warn('Could not prepare the preview:', err))
                     .then(show);

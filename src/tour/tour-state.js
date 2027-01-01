@@ -634,7 +634,7 @@ export function publishesTourState(app, objectId, setting) {
  * @param {string|null|undefined} objectId - ID of the Onboard.qs object it belongs to.
  * @param {object} [setting] - The object's `tourState`, used if the object hasn't been rendered.
  *
- * @returns {{ready: () => Promise<void>, publish: (step: PublishedStep) => boolean, answered: () => Promise<void>, end: () => void}|null}
+ * @returns {{ready: () => Promise<void>, publish: (step: PublishedStep) => boolean, holdsState: (name: string) => boolean, publishAgain: () => void, answered: () => Promise<void>, end: () => void}|null}
  *   Null if the object doesn't publish.
  */
 export function openTourState(app, objectId, setting) {
@@ -643,6 +643,8 @@ export function openTourState(app, objectId, setting) {
     const publisher = getPublisher(where.app, where.prefix);
     const owner = {};
     let waited = null;
+    // What publish() set last
+    let published = null;
     return {
         /**
          * Wait for the variables: up to READY_TIMEOUT_MS in all, however
@@ -668,8 +670,29 @@ export function openTourState(app, objectId, setting) {
         publish: (step) => {
             if (!publisher.isUsable()) return false;
             owners.set(publisher.key, owner);
-            publisher.set(stateText(step));
+            published = stateText(step);
+            publisher.set(published);
             return true;
+        },
+
+        /**
+         * Whether a variable is the one that holds the state published here. A
+         * bookmark saved with variable values can overwrite it. The formulas
+         * that read it are left alone by the engine.
+         *
+         * @param {string} name - The variable's name.
+         *
+         * @returns {boolean} True if it is.
+         */
+        holdsState: (name) =>
+            published !== null && publisher.isUsable() && name === variablesFor(where.prefix).state,
+
+        /**
+         * Publish the same step again, without waiting for the engine, unless
+         * something else has published since, or this one never did.
+         */
+        publishAgain: () => {
+            if (published !== null && owners.get(publisher.key) === owner) publisher.set(published);
         },
 
         /**

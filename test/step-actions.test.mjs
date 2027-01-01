@@ -859,7 +859,10 @@ test('an object that cannot be read is logged, and its step is shown at once', a
 
 test('the property panel sums up a step in plain text', () => {
     const summary = runner.summarizeActions;
-    assert.match(summary({}), /^No actions\./);
+    assert.equal(
+        summary({}),
+        'No actions. A step can set variables, make selections or apply a bookmark before it is shown.'
+    );
     assert.match(summary(undefined), /^No actions\./);
     assert.match(summary({ actions: 'x' }), /^No actions\./);
     assert.equal(
@@ -872,7 +875,17 @@ test('the property panel sums up a step in plain text', () => {
     );
     assert.equal(
         summary({ actions: [set('<img src=x onerror=alert(1)>', '<b>x</b>')] }),
-        '1. Set img src=x onerror=alert(1) to bx/b'
+        '1. Set ‹img src=x onerror=alert(1)› to ‹b›x‹/b›'
+    );
+    assert.equal(
+        summary({
+            actions: [
+                { type: 'selectMatching', field: 'Year', value: '>=2024<2026' },
+                { type: 'clearAll' },
+                { type: 'applyBookmark', bookmarkId: 'b1', bookmarkName: '<i>Mine</i>' },
+            ],
+        }),
+        '1. Select values matching ›=2024‹2026 in Year 2. Clear all selections 3. Apply bookmark ‹i›Mine‹/i›'
     );
     assert.match(
         summary({ actions: [set('vYear', '1')], waitForRedraw: true, targetObjectId: 'chart1' }),
@@ -913,6 +926,7 @@ test("the app's variables are listed through a session object, which is removed 
         },
     });
     assert.deepEqual(await runner.listVariables(app), []);
-    assert.deepEqual(removed, ['list1', 'list2']);
+    // It is asked for again a few times, and each object made for that is removed
+    assert.deepEqual(new Set(removed), new Set(['list1', 'list2']));
     assert.deepEqual(await runner.listVariables(undefined), []);
 });
