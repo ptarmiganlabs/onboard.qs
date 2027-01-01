@@ -264,6 +264,59 @@ test('turned off and on again while the names are being checked, they are create
     assert.equal(log.length, 6);
 });
 
+test('an object that goes while the names are being checked gets no variables, until it is back', async () => {
+    const goOn = holdNameCheck();
+    const leave = render();
+    leave();
+    await goOn();
+    assert.deepEqual(log, []);
+    assert.deepEqual(runner.logger.warnings, []);
+    render();
+    await settle();
+    assert.equal(log.length, 6);
+});
+
+test('while editing, a deleted object is forgotten too, also once its variables are being made', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const goOn = holdNameCheck();
+    const leave = render(ON, { editing: true });
+    t.mock.timers.tick(runner.SETTLE_MS);
+    leave();
+    await goOn();
+    assert.deepEqual(log, []);
+});
+
+test('a late clean-up of an object does not forget that it was rendered again', async () => {
+    const goOn = holdNameCheck();
+    const leave = render();
+    render();
+    leave();
+    await goOn();
+    assert.equal(log.length, 6);
+});
+
+test('an object that goes takes no variables from another one, or from its own tour', async () => {
+    const goOn = holdNameCheck();
+    const leave = render();
+    render(ON, { objectId: 'obj2' });
+    leave();
+    await goOn();
+    assert.equal(log.length, 6);
+
+    runner.reset();
+    app = newApp();
+    runner.extensionState.app = app;
+    log.length = 0;
+    const goOnAgain = holdNameCheck();
+    const leaveAgain = render();
+    const starting = start([step('One')]);
+    await settle();
+    leaveAgain();
+    await goOnAgain();
+    await starting;
+    assert.deepEqual(published(), ['Demo', 't1', '1', '1', '1']);
+});
+
 test('a prefix changed while its names are being checked leaves nothing behind', async () => {
     const goOn = holdNameCheck();
     render({ publish: true, prefix: 'vOld' });

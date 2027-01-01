@@ -569,7 +569,7 @@ function getPublisher(app, prefix) {
 }
 
 /**
- * Where the Onboard.qs objects seen so far publish, by app ID and object ID.
+ * Where the Onboard.qs objects on the sheet publish, by app ID and object ID.
  * An object that doesn't publish isn't in it.
  *
  * @type {Map<string, {app: object, prefix: string}>}
@@ -598,7 +598,10 @@ const reportedPrefixes = new Set();
  * publish, and create the variables if it publishes. They get idle values,
  * so expressions that use them work before any tour has run.
  *
- * To be called when the object loads and each time the setting changes.
+ * To be called when the object loads and each time the setting changes. What
+ * it returns is to be called before the next time, and when the object goes:
+ * it is deleted, or its sheet is left. Variables that are being made only for
+ * an object that has gone are not created.
  *
  * @param {object} app - The app.
  * @param {object} layout - The object's layout.
@@ -606,15 +609,24 @@ const reportedPrefixes = new Set();
  * @param {boolean} [options.editing] - Whether the sheet is being edited. The setting then has to
  *   be left alone for a moment before anything is created.
  *
- * @returns {() => void} Stops waiting for that moment.
+ * @returns {() => void} Forgets the object, and stops waiting for that moment.
  */
 export function followTourState(app, layout, { editing = false } = {}) {
     const objectId = layout?.qInfo?.qId;
     if (!app || !objectId) return () => {};
     const { publish, prefix, problem } = readSetting(layout.tourState);
-    if (publish && !problem) objects.set(objectKey(app, objectId), { app, prefix });
-    else objects.delete(objectKey(app, objectId));
+    const key = objectKey(app, objectId);
+    const registration = { app, prefix };
+    if (publish && !problem) objects.set(key, registration);
+    else objects.delete(key);
     if (!publish) return () => {};
+
+    /**
+     * Forget the object, unless it has been rendered again since.
+     */
+    const forget = () => {
+        if (objects.get(key) === registration) objects.delete(key);
+    };
 
     /**
      * Create the variables, or say why there are none.
@@ -629,10 +641,13 @@ export function followTourState(app, layout, { editing = false } = {}) {
     };
     if (!editing) {
         act();
-        return () => {};
+        return forget;
     }
     const timer = setTimeout(act, SETTLE_MS);
-    return () => clearTimeout(timer);
+    return () => {
+        clearTimeout(timer);
+        forget();
+    };
 }
 
 /**
