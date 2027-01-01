@@ -93,7 +93,7 @@ export function addTabContainer({
             editing = on;
             hidden = findHidden();
             drawn = on ? tabs : tabs.filter(isShown);
-            if (!drawn.some(({ tab }) => tab === open)) open = drawn[0].tab;
+            if (!drawn.some(({ tab }) => tab === open)) open = drawn[0]?.tab;
             draw();
         },
         changed: () => {
@@ -114,7 +114,7 @@ export function addTabContainer({
                 draw();
                 setTimeout(() => {
                     clearTimeout(opening);
-                    open = drawn[0].tab;
+                    open = drawn[0]?.tab;
                     draw();
                 }, 50);
             }, redrawAfter);

@@ -409,6 +409,21 @@ describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, (
             { tabs: [FIRST, TWO], container: { tabBar: false } },
             [step('first'), step('first'), step('first')],
         ],
+        // The tab bar comes after the fixed pause, and a click before its
+        // first tab is open is lost
+        [
+            'tabs that were all hidden, redrawn late',
+            {
+                tabs: [TWO, { tab: 'Also', on: ['vOnboardStepIndex', '2'] }],
+                container: { redrawAfter: 300 },
+            },
+            [step(), step('also')],
+        ],
+        [
+            'a container without a tab bar, whose only tab was hidden',
+            { tabs: [TWO], container: { tabBar: false, redrawAfter: 300 } },
+            [step(), step('two')],
+        ],
         [
             "a container whose layout can't be read",
             { tabs: [FIRST, TWO, OTHER], layout: 'fails' },

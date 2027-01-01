@@ -279,8 +279,8 @@ function areTabsDrawn(tabs) {
  */
 async function waitForTabs(app, containerId, selectors, isWanted) {
     const deadline = Date.now() + TABS_TIMEOUT_MS;
-    const known = Object.values(extensionState.tabContainerMap).filter(
-        (tab) => tab.containerId === containerId
+    const children = Object.entries(extensionState.tabContainerMap).filter(
+        ([, tab]) => tab.containerId === containerId
     );
     /**
      * Find the buttons of the container's tabs.
@@ -288,7 +288,16 @@ async function waitForTabs(app, containerId, selectors, isWanted) {
      * @returns {Array<Element|null>} One for each tab, null for a tab that isn't on the page.
      */
     const findButtons = () =>
-        known.map(({ tabCId }) => document.querySelector(selectors.tabButton(tabCId)));
+        children.map(([, { tabCId }]) => document.querySelector(selectors.tabButton(tabCId)));
+    /**
+     * Whether the chart of an open tab is on the page. If no tab has a button
+     * then, the container shows its tabs without them. If there is no chart
+     * either, the tabs can all have been hidden, and the buttons are yet to come.
+     *
+     * @returns {boolean} True if one is.
+     */
+    const isAnyOpen = () =>
+        children.some(([childId]) => document.querySelector(selectors.objectById(childId)));
     const before = findButtons();
     const layout = await Promise.race([
         readLayout(app, containerId).catch(() => null),
@@ -314,13 +323,16 @@ async function waitForTabs(app, containerId, selectors, isWanted) {
         if (isRedrawn) await pause(TABS_MARGIN_MS);
         return;
     }
-    const hasButtons = tabs.some(({ selector }) => document.querySelector(selector));
-    const isOnPage = Boolean(document.querySelector(selectors.objectById(containerId)));
-    if (tabs.length === 0 || (isOnPage && !hasButtons)) {
+    if (tabs.length === 0) {
         await shortPause();
         return;
     }
     while (isWanted() && Date.now() < deadline) {
+        const hasButtons = tabs.some(({ selector }) => document.querySelector(selector));
+        if (!hasButtons && isAnyOpen()) {
+            await shortPause();
+            return;
+        }
         await pause(TABS_INTERVAL_MS);
         if (areTabsDrawn(tabs)) {
             await pause(TABS_MARGIN_MS);
