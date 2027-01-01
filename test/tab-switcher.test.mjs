@@ -135,6 +135,24 @@ test('a tab that is gone from the sheet is forgotten', async () => {
     assert.deepEqual(tabs.extensionState.tabContainerMap, FOUND);
 });
 
+for (const [name, old, kept] of [
+    ['a chart that has left a tab container', { containerId: 'tabs', tabCId: 't2' }, false],
+    ['a tab container on another sheet', { containerId: 'elsewhere', tabCId: 't2' }, false],
+    ["a tab container that can't be read", { containerId: 'chart0', tabCId: 't2' }, true],
+]) {
+    test(`an object that can't be read ${kept ? 'keeps' : 'does not keep'} ${name}`, async () => {
+        tabs.extensionState.tabContainerMap = { old };
+        await tabs.buildTabContainerMap(sheetApp(['chart0', 'chart0']), adapter);
+        assert.deepEqual(tabs.extensionState.tabContainerMap, kept ? { old, ...FOUND } : FOUND);
+    });
+}
+
+test('a chart that is on the sheet itself now is not kept in a tab', async () => {
+    tabs.extensionState.tabContainerMap = { chart0: { containerId: 'tabs', tabCId: 't2' } };
+    await tabs.buildTabContainerMap(sheetApp(['tabs', 'tabs']), adapter);
+    assert.deepEqual(tabs.extensionState.tabContainerMap, {});
+});
+
 // ---------------------------------------------------------------------------
 // Opening a tab
 // ---------------------------------------------------------------------------

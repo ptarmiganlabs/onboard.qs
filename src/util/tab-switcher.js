@@ -82,6 +82,14 @@ function readLayout(app, id) {
 }
 
 /**
+ * The objects that each tab container was in when it was last read, such as a
+ * layout container, by the tab container's ID.
+ *
+ * @type {Map<string, string[]>}
+ */
+const parentsOf = new Map();
+
+/**
  * Scan sheet objects for tab containers and populate
  * `extensionState.tabContainerMap`.
  *
@@ -113,17 +121,21 @@ export async function buildTabContainerMap(app, adapter) {
         }
 
         const tabMap = {};
-        let allRead = true;
+        const read = new Set();
+        const unreadable = new Set();
 
         /**
          * Recursively inspect an object and its children for tab containers.
          *
          * @param {string} id - Qlik object ID to inspect.
+         * @param {string[]} [parents] - The objects it is in.
          */
-        async function inspectObject(id) {
+        async function inspectObject(id, parents = []) {
             try {
                 const layout = await readLayout(app, id);
+                read.add(id);
                 if (layout.qInfo?.qType === 'sn-tabbed-container' && layout.qChildList?.qItems) {
+                    parentsOf.set(id, parents);
                     layout.qChildList.qItems.forEach((item) => {
                         if (item.qData?.childRefId) {
                             tabMap[item.qInfo.qId] = {
@@ -140,13 +152,13 @@ export async function buildTabContainerMap(app, adapter) {
                     // containers.
                     for (const child of layout.qChildList.qItems) {
                         if (child.qInfo?.qId) {
-                            await inspectObject(child.qInfo.qId);
+                            await inspectObject(child.qInfo.qId, [...parents, id]);
                         }
                     }
                 }
             } catch (_) {
                 // Skip objects we can't inspect (e.g. missing permissions)
-                allRead = false;
+                unreadable.add(id);
             }
         }
 
@@ -155,11 +167,17 @@ export async function buildTabContainerMap(app, adapter) {
         }
 
         // This runs again whenever the object's layout changes, also during a
-        // tour. A tab container that couldn't be read this time keeps what an
-        // earlier look found
-        extensionState.tabContainerMap = allRead
-            ? tabMap
-            : { ...extensionState.tabContainerMap, ...tabMap };
+        // tour. A tab container that couldn't be read this time, or that is in
+        // an object that couldn't, keeps what an earlier look found
+        const kept = Object.entries(extensionState.tabContainerMap).filter(
+            ([childId, { containerId }]) =>
+                !read.has(childId) &&
+                !read.has(containerId) &&
+                [containerId, ...(parentsOf.get(containerId) ?? [])].some((id) =>
+                    unreadable.has(id)
+                )
+        );
+        extensionState.tabContainerMap = { ...Object.fromEntries(kept), ...tabMap };
         if (Object.keys(tabMap).length > 0) {
             logger.debug(
                 'Tab container metadata built for',
