@@ -51,7 +51,13 @@ export async function prepareStepPreview(
     if (objectId) {
         // highlightStep() would click the tab at once, also when the actions
         // have just made Sense redraw the container's tabs
-        await ensureTabVisible(objectId, platformType, undefined, { changedApp: app, isWanted });
+        await ensureTabVisible(objectId, platformType, undefined, {
+            changedApp: app,
+            isWanted,
+            // The tour editor is there only then, also for an Onboard.qs
+            // object that is too small to have been rendered
+            isEditing: true,
+        });
         if (!isWanted()) return;
     }
     if (waits) {

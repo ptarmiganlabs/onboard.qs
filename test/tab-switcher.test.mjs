@@ -300,6 +300,25 @@ test('a target that is still on the page, in a tab about to go, does not count',
     assert.equal(found, null);
 });
 
+for (const [name, options] of [
+    ['as the object rendered last says', {}],
+    ['as the caller says', { isEditing: true }],
+]) {
+    test(`while the sheet is edited, ${name}, a hidden tab's button does not hold a click up`, async (t) => {
+        t.mock.timers.enable(TIMERS);
+        tabs.extensionState.isEditMode = !options.isEditing;
+        t.after(() => (tabs.extensionState.isEditMode = false));
+        showClosedTab();
+        showOther('t0', 'true');
+        showOther('t2');
+        open({ changedApp: changedApp({ t0: '', t1: '', t2: 0 }), ...options });
+        await pass(t, 190);
+        assert.equal(clicks, 0);
+        await pass(t, 20);
+        assert.equal(clicks, 1);
+    });
+}
+
 /** Put the target's own button on the page, as one that isn't open. */
 function showClosedTab() {
     showTab();

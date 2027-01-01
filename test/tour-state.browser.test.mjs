@@ -429,6 +429,28 @@ for (const inTab of [false, true]) {
     });
 }
 
+test('a preview does not wait for a hidden tab to go, also if no object was rendered', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor(chartStep, { inTab: true });
+    // While editing, Sense shows the button of a tab that its condition hides
+    await page.evaluate(() => {
+        const { getObject } = window.app;
+        window.app.getObject = async (id) => ({
+            getLayout: async () => {
+                const layout = await (await getObject(id)).getLayout();
+                layout.objects?.push({ childRefId: 't2', condition: 0 });
+                return layout;
+            },
+        });
+        const hidden = document.createElement('button');
+        hidden.dataset.testid = 'container-tab-t2';
+        document.body.append(hidden);
+    });
+    assert.equal(await page.evaluate(() => window.onboard.extensionState.isEditMode), false);
+    await page.click(PREVIEW);
+    await page.waitForSelector('.qv-object-chart1.driver-active-element', { timeout: 1500 });
+});
+
 test('a preview publishes what a name formula gave, and a dialog step is shown at once', async (t) => {
     if (unavailable) return t.skip(unavailable);
     await openEditor(dialogStep, { tour: { tourName: 'Sales tour' } });

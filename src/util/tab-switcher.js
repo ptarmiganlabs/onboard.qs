@@ -292,10 +292,11 @@ function areTabsDrawn(tabs) {
  * @param {{tabButton: (tabCId: string) => string, objectById: (objectId: string) => string}} selectors -
  *   The platform's selectors.
  * @param {() => boolean} isWanted - Whether anyone is still waiting for this.
+ * @param {boolean} isEditing - Whether the sheet is being edited.
  * @returns {Promise<void>} Resolves when the container is ready for a click, or the time is up.
  *   Never rejects.
  */
-async function waitForTabs(app, containerId, selectors, isWanted) {
+async function waitForTabs(app, containerId, selectors, isWanted, isEditing) {
     const deadline = Date.now() + TABS_TIMEOUT_MS;
     const children = Object.entries(extensionState.tabContainerMap).filter(
         ([, tab]) => tab.containerId === containerId
@@ -327,7 +328,7 @@ async function waitForTabs(app, containerId, selectors, isWanted) {
      * @returns {Promise<void>} Resolves after that.
      */
     const shortPause = () => pause(Math.min(TABS_PAUSE_MS, Math.max(0, deadline - Date.now())));
-    if (extensionState.isEditMode) {
+    if (isEditing) {
         await shortPause();
         return;
     }
@@ -375,6 +376,8 @@ async function waitForTabs(app, containerId, selectors, isWanted) {
  *     condition, so the container is first given time to redraw them, and a tab whose button isn't
  *     on the page yet is waited for.
  * @param {() => boolean} [options.isWanted] - Whether the tab is still to be opened after that wait.
+ * @param {boolean} [options.isEditing] - Whether the sheet is being edited. When left out, as the
+ *     Onboard.qs object that was rendered last says.
  * @returns {Promise<Element|null>} The child object's DOM element after
  *     the tab switch (or null if not found / not in a tab container).
  */
@@ -382,7 +385,7 @@ export async function ensureTabVisible(
     objectId,
     platformType,
     codePath = 'default',
-    { changedApp = null, isWanted = () => true } = {}
+    { changedApp = null, isWanted = () => true, isEditing = extensionState.isEditMode } = {}
 ) {
     const tabInfo = getTabInfo(objectId);
     if (!tabInfo) {
@@ -394,7 +397,7 @@ export async function ensureTabVisible(
 
     const deadline = Date.now() + TABS_TIMEOUT_MS;
     if (changedApp) {
-        await waitForTabs(changedApp, tabInfo.containerId, selectors, isWanted);
+        await waitForTabs(changedApp, tabInfo.containerId, selectors, isWanted, isEditing);
         if (!isWanted()) return null;
     }
 
