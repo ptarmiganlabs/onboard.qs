@@ -928,3 +928,17 @@ test('an object that was never rendered goes by its own setting', () => {
     assert.equal(runner.publishesTourState(app, undefined, ON), false);
     assert.equal(runner.openTourState(null, 'tiny', ON), null);
 });
+
+test('after a new connection, an object not yet rendered again goes by its own setting', async () => {
+    await renderAndSettle();
+    const old = app;
+    app = Object.assign(newApp(), { id: old.id });
+    assert.equal(runner.publishesTourState(app, 'obj1', { publish: false }), false);
+
+    const preview = runner.openTourState(app, 'obj1', ON);
+    await preview.ready();
+    preview.publish({ index: 1, count: 1, id: 't1', name: 'Demo' });
+    await preview.answered();
+    assert.deepEqual(published(), ['Demo', 't1', '1', '1', '1']);
+    assert.equal(old.read('vOnboardTourRunning'), '0');
+});

@@ -596,15 +596,16 @@ export function followTourState(app, layout, { editing = false } = {}) {
  *
  * @param {object|null|undefined} app - The app.
  * @param {string|null|undefined} objectId - The object's ID.
- * @param {object} [setting] - The object's `tourState`, used if the object hasn't been rendered. The
- *   tour editor can be opened for one that is too small for that.
+ * @param {object} [setting] - The object's `tourState`, used if the object hasn't been rendered, at
+ *   least not since the connection to the app was made. The tour editor can be opened for one that
+ *   is too small for that.
  *
  * @returns {{app: object, prefix: string}|null} The app and the prefix, or null if they don't.
  */
 function whereToPublish(app, objectId, setting) {
     if (!app || !objectId) return null;
     const known = objects.get(objectKey(app, objectId));
-    if (known) return known;
+    if (known && (known.app === app || !setting)) return known;
     const { publish, prefix, problem } = readSetting(setting);
     return publish && !problem ? { app, prefix } : null;
 }
