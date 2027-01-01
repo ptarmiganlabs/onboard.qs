@@ -50,6 +50,14 @@ import {
  */
 
 /**
+ * How long the editor waits at most, before it opens, for the sheet's tab
+ * containers to be found, in milliseconds.
+ *
+ * @type {number}
+ */
+const TAB_MAP_TIMEOUT_MS = 2000;
+
+/**
  * The default and range of each of the editor's number fields: the property
  * panel's defaults, and the limits the tour runner applies.
  *
@@ -108,8 +116,13 @@ export async function openTourEditorFor({ app, model, layout, actionsOf }) {
         layout ?? model.getLayout(),
     ]);
     // That lookup leaves the map without the tab containers that are in
-    // another object, such as a layout container. The previews need them too
-    extensionState.tabContainerMapReady = buildTabContainerMap(app, adapter);
+    // another object, such as a layout container. The previews need them too.
+    // It didn't ask for the charts in there either, and one of them can take
+    // long. The search then goes on behind the open editor
+    extensionState.tabContainerMapReady = withTimeout(
+        () => buildTabContainerMap(app, adapter),
+        TAB_MAP_TIMEOUT_MS
+    ).catch(() => logger.warn('The tour editor opens before all tab containers were found'));
     await extensionState.tabContainerMapReady;
     await openTourEditor({
         layout: currentLayout,

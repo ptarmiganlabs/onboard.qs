@@ -490,10 +490,16 @@ for (const [name, formula, expected] of [
     });
 }
 
-test('the editor knows the tabs of a container that is in a layout container', async (t) => {
-    if (unavailable) return t.skip(unavailable);
-    await openPage();
-    const known = await page.evaluate(async () => {
+/**
+ * Open the tour editor as the property panel does, on a sheet with a tab
+ * container in a layout container, next to a chart.
+ *
+ * @param {boolean} [answers] - Whether the engine ever gives the layout of that chart.
+ * @returns {Promise<{opened: boolean, map: object}>} Whether the editor and what waits for the tab
+ *   containers went on within 4 seconds, and what is known about the tabs.
+ */
+function openEditorFromPanel(answers = true) {
+    return page.evaluate(async (answers) => {
         window.qlik = { navigation: { getCurrentSheetId: () => 'sheet1' } };
         const children = (...items) => ({
             qItems: items.map(([qId, childRefId]) => ({ qInfo: { qId }, qData: { childRefId } })),
@@ -502,27 +508,51 @@ test('the editor knows the tabs of a container that is in a layout container', a
             sheet1: { cells: [{ name: 'box' }] },
             box: {
                 qInfo: { qId: 'box', qType: 'sn-layout-container' },
-                qChildList: children(['tabs', 'b1']),
+                qChildList: children(['tabs', 'b1'], ['slow', 'b2']),
             },
             tabs: {
                 qInfo: { qId: 'tabs', qType: 'sn-tabbed-container' },
                 qChildList: children(['chart1', 't1']),
             },
             chart1: { qInfo: { qId: 'chart1', qType: 'barchart' } },
+            slow: { qInfo: { qId: 'slow', qType: 'barchart' } },
         };
         const layout = { qInfo: { qId: 'obj1' }, tours: [] };
-        await window.onboard.openTourEditorFor({
+        const { extensionState, openTourEditorFor } = window.onboard;
+        const opening = openTourEditorFor({
             app: {
                 ...window.app,
                 getAllInfos: async () => [{ qId: 'chart1', qType: 'barchart' }],
-                getObject: async (id) => ({ getLayout: async () => layouts[id] }),
+                getObject: async (id) => ({
+                    getLayout: () =>
+                        id === 'slow' && !answers
+                            ? new Promise(() => {})
+                            : Promise.resolve(layouts[id]),
+                }),
             },
             model: { getProperties: async () => structuredClone(layout) },
             layout,
-        });
-        return window.onboard.extensionState.tabContainerMap;
-    });
-    assert.equal(known.chart1?.containerId, 'tabs');
+        }).then(() => extensionState.tabContainerMapReady);
+        const opened = await Promise.race([
+            opening.then(() => Boolean(document.querySelector('#onboard-qs-editor-overlay'))),
+            new Promise((resolve) => setTimeout(() => resolve(false), 4000)),
+        ]);
+        return { opened, map: extensionState.tabContainerMap };
+    }, answers);
+}
+
+test('the editor knows the tabs of a container that is in a layout container', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openPage();
+    const { opened, map } = await openEditorFromPanel();
+    assert.equal(opened, true);
+    assert.equal(map.chart1?.containerId, 'tabs');
+});
+
+test('the editor opens although a chart in a layout container never answers', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openPage();
+    assert.equal((await openEditorFromPanel(false)).opened, true);
 });
 
 test('a preview without publishing sets nothing', async (t) => {
