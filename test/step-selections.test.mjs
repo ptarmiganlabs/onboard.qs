@@ -478,6 +478,7 @@ const SEARCHES = [
     ['Note', "'it''s'", "it's"],
     ['Note', "'a$(b)c'", 'a$(b)c'],
     ['Note', '"$(vYear)"', '$(vYear)'],
+    ['Note', '*"quoted"*', '"quoted"'],
 ];
 
 /** Searches that find nothing, although something much like them is there. */
@@ -744,6 +745,43 @@ test('a locked field that they keep from being cleared gets its values and lock 
     }
 });
 
+test('if such fields keep a lock, or a selection in the default state, the log names the field', async () => {
+    const bookmark = { select: { Region: ['North'] }, locked: ['Region'] };
+    for (const [region, state, action] of [
+        // The tour leaves it locked, or selected where only the other state had something
+        ['North', '$', applyBookmark('b1')],
+        ['East', 'Compare', selectValues('Region', 'North')],
+    ]) {
+        runner.reset();
+        useApp();
+        app.user.alwaysOne('Left', '2');
+        app.user.alwaysOne('Right', 'x');
+        app.saveBookmark('own', { select: { Left: ['1'], Right: ['z'] } });
+        app.saveBookmark('b1', bookmark);
+        await app.applyBookmark('own');
+        app.user.select('Region', [region], state);
+        await startWith(action);
+        await close();
+        assertWarned(/could not put back the selections: Error: Qlik refused Region$/);
+    }
+});
+
+test('a lock that the engine refuses to put back is logged', async () => {
+    app.user.select('Region', ['North']);
+    app.user.lock('Region');
+    const { getField } = app;
+    app.getField = async (...args) => {
+        const field = await getField(...args);
+        return args[0] === 'Region' ? { ...field, lock: async () => false } : field;
+    };
+    app.saveBookmark('b1', { select: { Year: ['2025'] } });
+    await startWith(applyBookmark('b1'));
+    takeWarnings();
+    await close();
+    assert.deepEqual(app.selected(), { Region: 'North' });
+    assertWarned(/could not put back the selections: Error: Qlik refused the lock of Region$/);
+});
+
 test('if they keep another field from being cleared, the log names that one', async () => {
     app.user.alwaysOne('Left', '2');
     app.user.alwaysOne('Right', 'x');
@@ -789,6 +827,21 @@ test('a calculated field that could not be prepared once is tried again by the n
     };
     await startWith(clearAll, selectValues('Region', 'East'));
     assertWarned(/action 1 was skipped .*not now/);
+    await close();
+    assert.deepEqual(app.selected(), { '=Year*2': '4050' });
+});
+
+test('a calculated field is asked for again if the engine drops the call', async () => {
+    app.user.select('=Year*2', ['4050']);
+    const { createSessionObject } = app;
+    app.createSessionObject = async (definition) => {
+        if (definition.qInfo.qType !== 'CalculatedField') return createSessionObject(definition);
+        app.createSessionObject = createSessionObject;
+        throw Object.assign(new Error('dropped'), { code: 15 });
+    };
+    await startWith(clearAll);
+    assert.deepEqual(app.selected(), {});
+    assert.deepEqual(takeWarnings(), []);
     await close();
     assert.deepEqual(app.selected(), { '=Year*2': '4050' });
 });
@@ -856,9 +909,42 @@ test('an action is skipped if more than 100,000 values are selected in a field',
     assert.ok(!app.calls.includes('getListObjectData'), 'they are not even read');
 });
 
+test('so it is if the user selects that many while the selections are read', async () => {
+    useApp(manyKeys(runner.MAX_NOTED_VALUES + 1));
+    app.user.select('Region', ['North']);
+    app.during('getListObjectData', () => app.user.select('Key'));
+    await startWith(clearAll);
+    assert.deepEqual(app.unmet(), []);
+    assertWarned(/was skipped .*more than 100000 values are selected in Key, too many to put back/);
+    assert.equal(app.selected().Key, '100001 values');
+});
+
 // ---------------------------------------------------------------------------
 // What the user does meanwhile
 // ---------------------------------------------------------------------------
+
+test('closing the tour at any moment leaves what the user had', async () => {
+    let turns = 0;
+    let busy = true;
+    while (busy) {
+        runner.reset();
+        useApp();
+        app.user.select('Region', ['North']);
+        await start([step('One'), step('Two', [selectValues('Year', '2025')])]);
+        const moving = runner.clickNext().then(() => (busy = false));
+        // Each turn of the microtask queue is a moment between two things the tour does
+        for (let i = 0; i < turns; i++) await null;
+        const wasBusy = busy;
+        runner.closeByUser();
+        await moving;
+        await settle();
+        await runner.putBacksDone();
+        assert.deepEqual(app.selected(), { Region: 'North' }, `after ${turns} turns`);
+        busy = wasBusy;
+        turns++;
+    }
+    assert.ok(turns > 20, `${turns} moments tried`);
+});
 
 test('a selection that is open in a chart is confirmed, and counts as the user’s', async () => {
     app.user.openSelection('Region', ['North']);
@@ -1116,6 +1202,10 @@ const READS = {
         ['checkExpression', 'evaluateEx', ...SELECTION_READS],
     ],
     'select matching values': [selectMatching('Year', '>=2025'), ['getField', 'evaluateEx']],
+    'select matching values that look like a variable': [
+        selectMatching('Note', '*$(*'),
+        ['searchListObjectFor', 'layout of FieldValues'],
+    ],
     'clear a field': [clearField('Region'), ['getField']],
     'apply a bookmark': [
         applyBookmark('b1'),
@@ -1218,6 +1308,18 @@ for (const [what, [action, reads]] of Object.entries(READS)) {
         }
     });
 }
+
+test('only an action that was carried out counts as a change that a target has to show', async () => {
+    const run = (...actions) =>
+        runner.runStepActions(step('One', actions), {
+            app,
+            isWanted: () => true,
+            label: 'Step',
+            note: () => () => {},
+        });
+    assert.equal(await run(selectValues('Region', 'Nowhere')), false);
+    assert.equal(await run(selectValues('Region', 'Nowhere'), clearField('Region')), true);
+});
 
 test('a user without access is told so at once, without more tries', async () => {
     app.fail('getField', { code: 5, times: Infinity });
