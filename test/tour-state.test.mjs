@@ -421,6 +421,21 @@ for (const times of [1, 4]) {
     });
 }
 
+test('an engine that drops every call is asked five times for each variable, not more', async () => {
+    const calls = { createSessionVariable: 0, getVariableByName: 0 };
+    for (const method of Object.keys(calls)) {
+        app[method] = async () => {
+            calls[method] += 1;
+            throw Object.assign(new Error('Request aborted'), { code: 15 });
+        };
+    }
+    render();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await settle();
+    assert.deepEqual(calls, { createSessionVariable: 30, getVariableByName: 30 });
+    assert.equal(runner.logger.warnings.length, 1);
+});
+
 test('variables that another tab creates between two tries are used', async () => {
     const create = app.createSessionVariable;
     drop('createSessionVariable', 2);

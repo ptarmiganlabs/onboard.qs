@@ -280,15 +280,17 @@ async function areFree(app, names) {
  *
  * @param {object} app - The app.
  * @param {string} name - The variable's name.
+ * @param {typeof withRetries} [attempt] - Makes each call. With retries when
+ *   left out. A caller that tries again itself makes each call once.
  *
  * @returns {Promise<object|null>} The variable, or null if there is none with that name. Rejects
  *   with a NameTakenError if the app has one of its own, or with the engine's error if it can't be
  *   looked up.
  */
-async function findOwn(app, name) {
+async function findOwn(app, name, attempt = withRetries) {
     let variable;
     try {
-        variable = await withRetries(async () => app.getVariableByName(name));
+        variable = await attempt(async () => app.getVariableByName(name));
     } catch (err) {
         // For a name without a variable, the engine gives an empty answer, and
         // the client makes an error of it, with a code of its own. The
@@ -298,7 +300,7 @@ async function findOwn(app, name) {
         if (code > 0 && !NOT_FOUND_CODES.includes(code)) throw err;
     }
     if (!variable) return null;
-    const properties = await withRetries(async () => variable.getProperties());
+    const properties = await attempt(async () => variable.getProperties());
     if (properties?.qInfo?.qId !== ownId(name)) throw new NameTakenError(name);
     return variable;
 }
@@ -330,7 +332,8 @@ const createOrFind = (app, name, definition, isNeeded) =>
             });
             return { variable, existed: false };
         } catch (err) {
-            const variable = await findOwn(app, name);
+            // Retries here too would multiply the calls to a busy engine
+            const variable = await findOwn(app, name, (work) => work());
             if (!variable) throw err;
             return { variable, existed: true };
         }
