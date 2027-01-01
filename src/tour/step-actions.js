@@ -179,7 +179,7 @@ function unknownNames(formula, ranges = []) {
  *
  * @returns {Promise<string>} The value as text. Rejects if there is none to set.
  */
-async function resolveValue(value, app) {
+export async function resolveValue(value, app) {
     if (!isSettableValue(value)) throw new Error('it has no value to set');
     if (!isFormula(value)) return String(value);
 

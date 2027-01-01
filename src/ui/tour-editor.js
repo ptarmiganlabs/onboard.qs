@@ -10,17 +10,20 @@ import { wrapExpressions, overlayExpressions, readNumberOrFormula } from '../uti
 import { defaultTexts, newTourTexts } from '../util/default-texts';
 import { isInvalidSelectorText } from '../util/css-selector';
 import {
+    ACTION_TIMEOUT_MS,
     ACTION_TYPE_OPTIONS,
     SET_VARIABLE,
     WAIT_FOR_REDRAW_BY_DEFAULT,
     isFormula,
     isSettableValue,
+    resolveValue,
     stepActions,
     targetsObject,
 } from '../tour/step-actions';
 import { prepareStepPreview } from '../tour/step-preview';
 import { openTourState, publishesTourState } from '../tour/tour-state';
 import { createUndoLog } from '../tour/undo-log';
+import { withTimeout } from '../tour/with-timeout';
 import {
     PUT_BACK,
     WHEN_TOUR_ENDS_HELP,
@@ -519,12 +522,17 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                     app,
                     platformType,
                     tourState,
-                    position: {
+                    /**
+                     * Say what to publish for the step.
+                     *
+                     * @returns {Promise<import('../tour/tour-state').PublishedStep>} The step.
+                     */
+                    readPosition: async () => ({
                         index: selectedStepIndex + 1,
                         count: tour.steps.length,
                         id: tour.tourId,
-                        name: currentTourName(tour, layout.tours),
-                    },
+                        name: await readTourName(app, tour, layout.tours),
+                    }),
                     /**
                      * Whether the user is still waiting for the preview.
                      *
@@ -1256,17 +1264,23 @@ function buildWhenTourEndsField(tour) {
 }
 
 /**
- * The name of a tour as it reads on the sheet. The editor shows a name that
- * is a formula as text; what that gave is in the layout the editor was opened
- * with.
+ * The name of a tour as it would read on the sheet. A name that is a formula
+ * is evaluated as it is in the editor now, saved or not.
  *
+ * @param {object} app - The app.
  * @param {object} tour - The tour as it is in the editor.
- * @param {Array<object>} [layoutTours] - The tours in the layout.
- * @returns {string} The name, or an empty string for a formula not evaluated yet.
+ * @param {Array<object>} [layoutTours] - The tours in the layout the editor was opened with.
+ * @returns {Promise<string>} The name. For a formula that can't be evaluated, what the saved name
+ *   gave, or an empty string for a new tour. Never rejects.
  */
-function currentTourName(tour, layoutTours = []) {
+async function readTourName(app, tour, layoutTours = []) {
     if (!isFormula(tour.tourName)) return tour.tourName;
-    return layoutTours.find((t) => t.tourId === tour.tourId)?.tourName ?? '';
+    try {
+        return await withTimeout(() => resolveValue(tour.tourName, app), ACTION_TIMEOUT_MS);
+    } catch (err) {
+        logger.debug('Could not evaluate the name of the tour for the preview:', err);
+        return layoutTours.find((t) => t.tourId === tour.tourId)?.tourName ?? '';
+    }
 }
 
 /**

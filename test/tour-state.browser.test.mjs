@@ -441,6 +441,33 @@ test('a preview publishes what a name formula gave, and a dialog step is shown a
     assert.equal(await page.evaluate(() => window.log[0]), 'vOnboardState=2|2|t1|Sales tour');
 });
 
+for (const [name, formula, expected] of [
+    ['a name formula as it is edited', "='New'", 'New'],
+    ['what the saved name gave if the edited formula is not valid', "='New", 'Sales tour'],
+    ['a name that is plain text now', 'Plain', 'Plain'],
+]) {
+    test(`a preview publishes ${name}, without Save`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        await openEditor(dialogStep, { tour: { tourName: 'Sales tour' } });
+        await page.click('.onboard-qs-editor__tour-item[data-tour-index="0"]');
+        await page.evaluate((formula) => {
+            const { checkExpression } = window.app;
+            window.app.checkExpression = async (asked) =>
+                asked === "'New" ? { qErrorMsg: 'Error in expression' } : checkExpression(asked);
+            window.app.evaluate = async (asked) => asked.replaceAll("'", '');
+            const field = document.querySelector('.onboard-qs-editor__tour-name-input');
+            field.value = formula;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        }, formula);
+        await page.click(
+            '.onboard-qs-editor__step-item[data-step-index="1"] .onboard-qs-editor__step-name'
+        );
+        await page.click(PREVIEW);
+        await page.waitForSelector('.driver-popover', { timeout: 1000 });
+        assert.equal(await page.evaluate(() => window.log[0]), `vOnboardState=2|2|t1|${expected}`);
+    });
+}
+
 test('a preview without publishing sets nothing', async (t) => {
     if (unavailable) return t.skip(unavailable);
     await openEditor(dialogStep, { tourState: { publish: false } });

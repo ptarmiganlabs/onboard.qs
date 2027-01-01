@@ -973,9 +973,31 @@ test('a chart that is waited for has been calculated for the step, in a tour and
         label: 'Preview',
         note: () => {},
         tourState,
-        position: { index: 5, count: 9, id: 't1', name: 'Demo' },
+        readPosition: async () => ({ index: 5, count: 9, id: 't1', name: 'Demo' }),
     });
     assert.deepEqual(calculated, ['5']);
+});
+
+test('a preview that is closed while the name is evaluated publishes nothing', async () => {
+    await renderAndSettle();
+    const tourState = runner.openTourState(app, 'obj1');
+    let wanted = true;
+    await runner.prepareStepPreview(step('One', [set('vYear', '1')]), {
+        app,
+        platformType: 'client-managed',
+        isWanted: () => wanted,
+        label: 'Preview',
+        note: () => {},
+        tourState,
+        readPosition: async () => {
+            wanted = false;
+            tourState.end();
+            return { index: 1, count: 1, id: 't1', name: 'Demo' };
+        },
+    });
+    await settle();
+    assert.deepEqual(published(), IDLE);
+    assert.equal(app.variables.vYear, '2025');
 });
 
 test('the actions of a step do not wait for the answer to its state', async () => {

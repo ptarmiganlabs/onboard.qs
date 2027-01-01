@@ -24,17 +24,20 @@ import { waitForRedraw, waitForTarget } from './wait-for-redraw';
  *   right before it is made, so the caller can put it back when the preview closes.
  * @param {ReturnType<typeof import('./tour-state').openTourState>} [context.tourState] - Publishes
  *   the state (#365). The caller ends it when the preview closes. Null if nothing is published.
- * @param {import('./tour-state').PublishedStep} [context.position] - What to publish.
+ * @param {() => Promise<import('./tour-state').PublishedStep>} [context.readPosition] - Gives what to
+ *   publish. Asked once the variables are there: creating them makes the engine drop other calls.
  *
  * @returns {Promise<void>} Resolves when the step can be shown.
  */
 export async function prepareStepPreview(
     step,
-    { app, platformType, isWanted, label, note, tourState = null, position }
+    { app, platformType, isWanted, label, note, tourState = null, readPosition }
 ) {
     let published = false;
     if (tourState) {
         await tourState.ready();
+        if (!isWanted()) return;
+        const position = await readPosition();
         if (!isWanted()) return;
         published = tourState.publish(position);
     }
