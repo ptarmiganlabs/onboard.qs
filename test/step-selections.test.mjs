@@ -191,6 +191,49 @@ for (const [name, [action, after]] of Object.entries(ACTIONS)) {
     });
 }
 
+/** What the user can have selected when a step selects North in Region. */
+const STARTS = {
+    nothing: {},
+    'the same value': { Region: ['North'] },
+    'more values': { Region: ['North', 'South'] },
+    'more values, the others excluded': { Region: ['North', 'South'], Year: ['2024'] },
+    'another value': { Region: ['South'] },
+    'another value, which excludes it': { Year: ['2026'] },
+    'several fields': { Region: ['South'], Year: ['2025'], Size: ['Small', 'Medium'] },
+};
+
+/** What is selected in Region by each action, and whether it leaves the other fields alone. */
+const ENDS = {
+    'select values': [selectValues('Region', 'North'), 'North', true],
+    'select several values': [selectValues('Region', 'North; South'), 'North, South', true],
+    'select matching values': [selectMatching('Region', 'North'), 'North', true],
+    'clear a field': [clearField('Region'), undefined, true],
+    'clear all selections': [clearAll, undefined, false],
+    'apply a bookmark': [applyBookmark('b1'), 'North', false],
+};
+
+for (const [name, [action, region, keepsOthers]] of Object.entries(ENDS)) {
+    test(`${name}: the same is selected, whatever the user had selected`, async () => {
+        for (const [start, chosen] of Object.entries(STARTS)) {
+            runner.reset();
+            useApp();
+            app.saveBookmark('b1', { select: { Region: ['North'] } });
+            for (const [field, values] of Object.entries(chosen)) app.user.select(field, values);
+            const before = app.selected();
+            const expected = keepsOthers ? { ...before } : {};
+            delete expected.Region;
+            if (region) expected.Region = region;
+            // No row has both North and 2026. South has it
+            if (region === 'North' && before.Year === '2026') delete expected.Year;
+            await startWith(action);
+            assert.deepEqual(app.selected(), expected, `${start}: during the step`);
+            await close();
+            assert.deepEqual(app.selected(), before, `${start}: after the tour`);
+            assert.deepEqual(takeWarnings(), [], start);
+        }
+    });
+}
+
 test('with nothing selected before, nothing is selected after', async () => {
     await startWith(selectValues('Region', 'North'), selectMatching('Year', '>=2025'));
     assert.deepEqual(app.selected(), { Region: 'North', Year: '2025' });
