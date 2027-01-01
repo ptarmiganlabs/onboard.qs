@@ -45,7 +45,8 @@ const TABS_MARGIN_MS = 100;
 
 /**
  * How long to wait instead when there is no telling whether the tabs have
- * been redrawn. Sense took 68 to 128 ms to do that on a fast network.
+ * been redrawn. Sense took 68 to 128 ms to do that on a fast network, and 29
+ * to 82 ms to change the icons of hidden tabs in edit mode.
  *
  * @type {number}
  */
@@ -262,6 +263,12 @@ function areTabsDrawn(tabs) {
  * be read, or the container is set to show its tabs in another way than as
  * buttons, a short pause has to do.
  *
+ * So it does while the sheet is edited. Sense then also shows the tabs that
+ * their condition hides, with an eye icon, so the buttons on the page say
+ * nothing about the conditions. A click is still lost until Sense has changed
+ * the icons, for which it needs the layout as well. So the pause comes after
+ * that.
+ *
  * @param {object} app - The Enigma app handle.
  * @param {string} containerId - The tab container's object ID.
  * @param {{tabButton: (tabCId: string) => string, objectById: (objectId: string) => string}} selectors -
@@ -287,6 +294,16 @@ async function waitForTabs(app, containerId, selectors, isWanted) {
         readLayout(app, containerId).catch(() => null),
         pause(TABS_TIMEOUT_MS),
     ]);
+    /**
+     * Wait for a fixed time, or until the time is up.
+     *
+     * @returns {Promise<void>} Resolves after that.
+     */
+    const shortPause = () => pause(Math.min(TABS_PAUSE_MS, Math.max(0, deadline - Date.now())));
+    if (extensionState.isEditMode) {
+        await shortPause();
+        return;
+    }
     const objects = Array.isArray(layout?.objects) ? layout.objects : [];
     const tabs = objects.map(({ childRefId, condition }) => ({
         selector: selectors.tabButton(childRefId),
@@ -300,7 +317,7 @@ async function waitForTabs(app, containerId, selectors, isWanted) {
     const hasButtons = tabs.some(({ selector }) => document.querySelector(selector));
     const isOnPage = Boolean(document.querySelector(selectors.objectById(containerId)));
     if (tabs.length === 0 || (isOnPage && !hasButtons)) {
-        await pause(Math.min(TABS_PAUSE_MS, Math.max(0, deadline - Date.now())));
+        await shortPause();
         return;
     }
     while (isWanted() && Date.now() < deadline) {

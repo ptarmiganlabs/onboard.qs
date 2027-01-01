@@ -142,6 +142,9 @@ export default function supernova(galaxy) {
                 options.readOnly !== undefined
                     ? !options.readOnly
                     : /\/edit(?:\b|$)/.test(window.location.pathname);
+            // For tours and step previews: Sense's tab containers work
+            // differently while the sheet is edited
+            extensionState.isEditMode = isEditMode;
 
             // Keep layout ref current
             useEffect(() => {

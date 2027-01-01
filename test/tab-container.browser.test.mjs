@@ -3,7 +3,8 @@
  * redraws its tabs when the tour moves (#365): a tab with a show condition on
  * a variable comes or goes, and a click made before Sense has caught up is
  * lost. With the real tour editor, tour runner and driver.js, a fake Qlik app
- * and a stand-in for the container.
+ * and a stand-in for the container. For the tests in edit mode also with the
+ * real src/index.js and toolbar button, and stand-ins for nebula's hooks.
  *
  * It uses the puppeteer that md-to-pdf brings in, and the tests are skipped
  * when that or its Chrome isn't there.
@@ -41,6 +42,8 @@ before(async () => {
                 `export { runTour } from ${src('tour', 'tour-runner.js')};`,
                 `export { followTourState } from ${src('tour', 'tour-state.js')};`,
                 `export { extensionState } from ${src('util', 'extension-state.js')};`,
+                `export { default as supernova } from ${src('index.js')};`,
+                `export * as adapter from ${src('platform', 'client-managed.js')};`,
             ].join('\n'),
             resolveDir: root,
         },
@@ -49,6 +52,29 @@ before(async () => {
         globalName: 'onboard',
         write: false,
         logLevel: 'silent',
+        loader: { '.css': 'text' },
+        plugins: [
+            {
+                name: 'hooks',
+                setup(build) {
+                    build.onResolve({ filter: /^@nebula\.js\/stardust$/ }, () => ({
+                        path: 'stardust',
+                        namespace: 'hooks',
+                    }));
+                    build.onLoad({ filter: /.*/, namespace: 'hooks' }, () => ({
+                        contents: ['Layout', 'Element', 'App', 'Model', 'Options']
+                            .map((name) => `export const use${name} = () => window.hooks.${name};`)
+                            .concat(
+                                'export const useRef = (current) => ({ current });',
+                                'export const useState = () => [window.hooks.states.shift(), () => {}];',
+                                'export const useEffect = (effect) => window.hooks.effects.push(effect);'
+                            )
+                            .join('\n'),
+                        loader: 'js',
+                    }));
+                },
+            },
+        ],
         define: {
             __BUILD_TYPE__: '"development"',
             __PACKAGE_VERSION__: '"test"',
@@ -69,7 +95,8 @@ const THREE = { tab: 'Three', on: ['vOnboardStepIndex', '3'] };
 /**
  * Open a page with a fake app in `window.app`, a tab container, and an
  * Onboard.qs object. `window.log` holds the clicks on tabs and the layouts
- * asked for, and `window.go()` moves the tour.
+ * asked for, `window.go()` moves the tour, and `window.render()` renders the
+ * object as Sense does when the sheet goes into or out of edit mode.
  *
  * @param {import('node:test').TestContext} t - The test, which closes the page when it ends.
  * @param {object} options - Options.
@@ -100,7 +127,9 @@ async function openPage(
     const context = await browser.createBrowserContext();
     t.after(() => context.close());
     const page = await context.newPage();
-    await page.setContent('<!DOCTYPE html><html><body></body></html>');
+    await page.setContent(
+        '<!DOCTYPE html><html><body><div id="top-bar-right-side"></div><div id="object"></div></body></html>'
+    );
     await page.addScriptTag({ content: bundle });
     await page.evaluate(
         `${addTabContainer}; window.addTabContainer = addTabContainer;
@@ -157,6 +186,33 @@ async function openPage(
             window.tourState = { publish, prefix: 'vOnboard' };
             followTourState(window.app, { qInfo: { qId: 'obj1' }, tourState: window.tourState });
             await pause(0);
+
+            const supernova = window.onboard.supernova({});
+            let cleanUps = [];
+            /** Render the Onboard.qs object, with a toolbar button that starts its one tour. */
+            window.render = (editing, steps) => {
+                box.edit(editing);
+                cleanUps.forEach((cleanUp) => cleanUp?.());
+                window.hooks = {
+                    Layout: {
+                        qInfo: { qId: 'obj1' },
+                        widget: { showToolbarButton: true },
+                        tourState: window.tourState,
+                        tours: [{ tourId: 't1', tourName: 'Demo', steps }],
+                    },
+                    Element: document.getElementById('object'),
+                    App: window.app,
+                    Model: { id: 'obj1', getLayout: async () => window.hooks.Layout },
+                    Options: { readOnly: !editing },
+                    states: [
+                        { type: 'client-managed', version: null, codePath: 'default' },
+                        window.onboard.adapter,
+                    ],
+                    effects: [],
+                };
+                supernova.component();
+                cleanUps = window.hooks.effects.map((effect) => effect());
+            };
 
             const settle = 200 + answerAfter + (container.redrawAfter ?? 50);
             const title = () => document.querySelector('.driver-popover-title')?.textContent;
@@ -215,6 +271,15 @@ const step = (chart, more = {}) => ({
 });
 
 /**
+ * Give each step its place in the tour in its title.
+ *
+ * @param {object[]} steps - The steps.
+ * @returns {object[]} The steps with those titles.
+ */
+const numbered = (steps) =>
+    steps.map((s, i) => ({ ...s, popoverTitle: `${i + 1} ${s.popoverTitle}` }));
+
+/**
  * Start a tour, and wait for its first step.
  *
  * @param {object} page - The page.
@@ -228,7 +293,30 @@ async function startTour(page, steps) {
                 { tourId: 't1', tourName: 'Demo', steps },
                 { appId: 'app1', objectId: 'obj1', platformType: 'client-managed' }
             ),
-        steps.map((s, i) => ({ ...s, popoverTitle: `${i + 1} ${s.popoverTitle}` }))
+        numbered(steps)
+    );
+    await page.waitForSelector('.driver-popover');
+}
+
+/**
+ * Render the object in edit mode or not, close a tour that is open, and start
+ * the object's tour with its toolbar button.
+ *
+ * @param {object} page - The page.
+ * @param {object[]} steps - The steps.
+ * @param {boolean} editing - Whether the sheet is being edited.
+ * @returns {Promise<void>} Resolves once the step is shown.
+ */
+async function startFromToolbar(page, steps, editing) {
+    await page.evaluate(
+        async (steps, editing) => {
+            document.querySelector('.driver-popover-close-btn')?.click();
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            window.render(editing, steps);
+            document.querySelector('.oqs-toolbar-btn').click();
+        },
+        numbered(steps),
+        editing
     );
     await page.waitForSelector('.driver-popover');
 }
@@ -238,11 +326,12 @@ async function startTour(page, steps) {
  *
  * @param {object} page - The page.
  * @param {object[]} steps - Its steps.
+ * @param {(page: object, steps: object[]) => Promise<void>} [start] - Starts it.
  * @returns {Promise<Array<{step: string, wanted: string, on: string, after: number, clickedAfter: number|null, clicks: string[], layouts: number}>>}
  *   For each move, the chart its popover should be on, the one it is on, and how it got there.
  */
-async function walk(page, steps) {
-    await startTour(page, steps);
+async function walk(page, steps, start = startTour) {
+    await start(page, steps);
     const places = steps.map((s, i) => i);
     const moves = [
         ...places.slice(1).map((i) => ['next', i]),
@@ -407,14 +496,54 @@ describe('steps in a tab container that redraws its tabs', { concurrency: 8 }, (
         assert.equal(await page.$('.driver-popover'), null);
     });
 
-    for (const publish of [true, false]) {
-        test(`a preview right after another one is shown on its chart, ${publish ? 'with published state' : 'with step actions'}`, async (t) => {
+    /** Start the object's tour with its toolbar button, while the sheet is edited. */
+    const startEditing = (page, steps) => startFromToolbar(page, steps, true);
+
+    for (const [name, options] of [
+        ['', {}],
+        // The icons only change once Sense has the layout, and so has the tour
+        [
+            ', on a slow line',
+            { answerAfter: 100, layoutAfter: 180, container: { iconsAfter: 230 } },
+        ],
+    ]) {
+        test(`a tour started from the toolbar while the sheet is edited${name}`, async (t) => {
+            if (unavailable) return t.skip(unavailable);
+            const page = await openPage(t, { tabs: [FIRST, TWO, OTHER], ...options });
+            assertOnTarget(await walk(page, TWO_THEN_OTHERS, startEditing));
+        });
+    }
+
+    test('tours before, during and after editing the sheet', async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        // Outside edit mode, a click after the fixed pause that edit mode gets
+        // would be lost
+        const page = await openPage(t, {
+            tabs: [FIRST, TWO, OTHER],
+            container: { redrawAfter: 250 },
+        });
+        for (const editing of [false, true, false]) {
+            const moves = await walk(page, TWO_THEN_OTHERS, (p, s) =>
+                startFromToolbar(p, s, editing)
+            );
+            assertOnTarget(moves);
+        }
+    });
+
+    for (const [publish, editing] of [
+        [true, false],
+        [false, false],
+        [true, true],
+        [false, true],
+    ]) {
+        test(`a preview right after another one is shown on its chart, ${publish ? 'with published state' : 'with step actions'}${editing ? ', while the sheet is edited' : ''}`, async (t) => {
             if (unavailable) return t.skip(unavailable);
             const name = publish ? 'vOnboardStepIndex' : 'vTab';
             const page = await openPage(t, {
                 tabs: [FIRST, { tab: 'Two', on: [name, '2'] }, OTHER],
                 publish,
             });
+            if (editing) await page.evaluate(() => window.render(true, []));
             const set = (value) =>
                 publish ? {} : { actions: [{ type: 'setVariable', variable: 'vTab', value }] };
             await page.evaluate(
