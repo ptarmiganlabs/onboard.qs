@@ -216,7 +216,13 @@ async function withRetries(work) {
         try {
             return await work();
         } catch (err) {
-            if (err instanceof NameTakenError || FINAL_CODES.includes(codeOf(err))) throw err;
+            if (
+                err instanceof NameTakenError ||
+                err instanceof NotNeededError ||
+                FINAL_CODES.includes(codeOf(err))
+            ) {
+                throw err;
+            }
         }
         if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
     }
@@ -237,6 +243,12 @@ class NameTakenError extends Error {
         this.name = 'NameTakenError';
     }
 }
+
+/**
+ * The error for variables that nothing publishes in any more, because the
+ * setting was changed before they were created.
+ */
+class NotNeededError extends Error {}
 
 /**
  * The engine ID given to a variable of ours, which tells it from the app's.
@@ -296,11 +308,15 @@ async function findOwn(app, name) {
  * @param {object} app - The app.
  * @param {string} name - The variable's name.
  * @param {string} definition - Its value or formula.
+ * @param {() => boolean} isNeeded - Whether anything still publishes in it.
  *
  * @returns {Promise<{variable: object, existed: boolean}>} The variable, and whether it was there.
+ *   Rejects with a NotNeededError if it isn't needed any more.
  */
-const createOrFind = (app, name, definition) =>
+const createOrFind = (app, name, definition, isNeeded) =>
     withRetries(async () => {
+        // Creating one empties the user's Back and Forward history
+        if (!isNeeded()) throw new NotNeededError();
         try {
             const variable = await app.createSessionVariable({
                 qInfo: { qId: ownId(name), qType: 'variable' },
@@ -323,11 +339,12 @@ const createOrFind = (app, name, definition) =>
  *
  * @param {object} app - The app.
  * @param {string} prefix - A valid prefix.
+ * @param {() => boolean} isNeeded - Whether anything still publishes in them.
  *
  * @returns {Promise<{variable: object, existed: boolean}>} The variable that holds the state, and
- *   whether it was there. Rejects if the variables can't be used.
+ *   whether it was there. Rejects if the variables can't be used, or aren't needed any more.
  */
-async function getVariables(app, prefix) {
+async function getVariables(app, prefix, isNeeded) {
     const { state, formulas } = variablesFor(prefix);
     // The state first: the others read it, and the engine keeps the order
     const definitions = Object.entries({ [state]: IDLE, ...formulas });
@@ -349,7 +366,7 @@ async function getVariables(app, prefix) {
         definitions.map(([name, definition]) =>
             existing.has(name)
                 ? { variable: existing.get(name), existed: true }
-                : createOrFind(app, name, definition)
+                : createOrFind(app, name, definition, isNeeded)
         )
     );
     return stateVariable;
@@ -370,11 +387,12 @@ const owners = new Map();
  * @param {object} app - The app.
  * @param {string} prefix - A valid prefix.
  *
- * @returns {{key: string, prepare: () => Promise<void>, isUsable: () => boolean, set: (text: string) => void, clear: () => void, answered: () => Promise<void>}}
+ * @returns {{key: string, users: Set<object>, prepare: () => Promise<void>, isUsable: () => boolean, set: (text: string) => void, clear: () => void, answered: () => Promise<void>}}
  *   The publisher. It does nothing in the app until prepare() is called.
  */
 function createPublisher(app, prefix) {
     const key = `${app.id} ${prefix}`;
+    const users = new Set();
     let variable = null;
     let failed = false;
     // A text to set once the variables are there
@@ -384,6 +402,16 @@ function createPublisher(app, prefix) {
     let reported = false;
     // The last set, resolved once the engine has answered it. Never rejects
     let sending = Promise.resolve();
+
+    /**
+     * Whether anything publishes here: an object by its setting, or a tour or
+     * step preview under way.
+     *
+     * @returns {boolean} False if the setting was turned off or got another prefix.
+     */
+    const isNeeded = () =>
+        users.size > 0 ||
+        [...objects.values()].some((object) => object.app === app && object.prefix === prefix);
 
     /**
      * Ask the engine to set the state, without waiting for its answer. It
@@ -424,7 +452,7 @@ function createPublisher(app, prefix) {
     const start = async () => {
         let existed;
         try {
-            ({ variable, existed } = await getVariables(app, prefix));
+            ({ variable, existed } = await getVariables(app, prefix, isNeeded));
         } catch (err) {
             failed = true;
             // Out of date by the time a later attempt succeeds
@@ -435,6 +463,7 @@ function createPublisher(app, prefix) {
                 return;
             }
             preparing = null;
+            if (err instanceof NotNeededError) return;
             // Each tour tries again, and a user without access would get a
             // warning for every one
             if (!reported) logger.warn(reason, err);
@@ -455,9 +484,13 @@ function createPublisher(app, prefix) {
         /** Names the app and the prefix. */
         key,
 
+        /** The tours and step previews under way that publish here. */
+        users,
+
         /**
          * Get the variables, unless they are there, or their names are taken.
-         * If an earlier attempt failed for another reason, try again.
+         * If an earlier attempt failed for another reason, try again. Creates
+         * nothing if the setting is turned off before it gets that far.
          *
          * @returns {Promise<void>} Resolves when they are there, or can't be. Never rejects.
          */
@@ -651,10 +684,13 @@ export function openTourState(app, objectId, setting) {
          *
          * @returns {Promise<void>} Resolves when they are there, can't be, or the time is up.
          */
-        ready: () =>
-            (waited ??= withTimeout(publisher.prepare, READY_TIMEOUT_MS).catch(() =>
+        ready: () => {
+            publisher.users.add(owner);
+            waited ??= withTimeout(publisher.prepare, READY_TIMEOUT_MS).catch(() =>
                 logger.warn('The tour goes on, and its state is published later: no variables yet')
-            )),
+            );
+            return waited;
+        },
 
         /**
          * Publish a step, without waiting for the engine.
@@ -687,6 +723,7 @@ export function openTourState(app, objectId, setting) {
          * one never did.
          */
         end: () => {
+            publisher.users.delete(owner);
             if (owners.get(publisher.key) !== owner) return;
             owners.delete(publisher.key);
             publisher.clear();

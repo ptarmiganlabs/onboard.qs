@@ -220,6 +220,79 @@ test('while editing, the variables are created once the setting has been left al
     assert.equal(log.length, 6);
 });
 
+/**
+ * Hold the check of the names, which comes before anything is created.
+ *
+ * @returns {() => Promise<void>} Lets it go on, and resolves once what follows has been done.
+ */
+function holdNameCheck() {
+    const { checkExpression } = app;
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    app.checkExpression = async (expression) => {
+        await held;
+        return checkExpression(expression);
+    };
+    return async () => {
+        release();
+        await settle();
+    };
+}
+
+test('turned off while the names are being checked, nothing is created', async () => {
+    const goOn = holdNameCheck();
+    render();
+    await settle();
+    render({ publish: false, prefix: 'vOnboard' });
+    await goOn();
+    assert.deepEqual(log, []);
+    assert.deepEqual(runner.logger.warnings, []);
+
+    render();
+    await settle();
+    assert.equal(log.length, 6);
+    await start([step('One')]);
+    assert.deepEqual(published(), ['Demo', 't1', '1', '1', '1']);
+});
+
+test('turned off and on again while the names are being checked, they are created once', async () => {
+    const goOn = holdNameCheck();
+    render();
+    render({ publish: false, prefix: 'vOnboard' });
+    render();
+    await goOn();
+    assert.equal(log.length, 6);
+});
+
+test('a prefix changed while its names are being checked leaves nothing behind', async () => {
+    const goOn = holdNameCheck();
+    render({ publish: true, prefix: 'vOld' });
+    render({ publish: true, prefix: 'vNew' });
+    await goOn();
+    assert.equal(log.length, 6);
+    assert.ok(log.every((entry) => entry.startsWith('create vNew')));
+});
+
+test('turned off for one object, the variables are still created for another', async () => {
+    const goOn = holdNameCheck();
+    render();
+    render(ON, { objectId: 'obj2' });
+    render({ publish: false, prefix: 'vOnboard' });
+    await goOn();
+    assert.equal(log.length, 6);
+});
+
+for (const closed of [false, true]) {
+    test(`a preview of an object that was never rendered ${closed ? 'creates nothing once it is closed' : 'gets its variables'}`, async () => {
+        const goOn = holdNameCheck();
+        const preview = runner.openTourState(app, 'tiny', ON);
+        preview.ready();
+        if (closed) preview.end();
+        await goOn();
+        assert.equal(log.length, closed ? 0 : 6);
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Names the app uses, and variables that can't be created
 // ---------------------------------------------------------------------------
