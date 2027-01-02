@@ -412,19 +412,26 @@ export async function putSelectionsBack(app, fields) {
     const failed = results.slice(0, -1).find((result) => result.status === 'rejected');
     if (failed) throw failed.reason;
 
-    const left = [];
+    const refused = [];
     for (const [field, answer] of answers) {
-        if ((await answer) === false) left.push(field.name);
+        if ((await answer) === false) refused.push(field);
     }
+    let left = refused.map((field) => field.name);
     for (const [field, answer] of locks) {
         // False is also the answer for a field that was never unlocked, because
         // clearing did nothing. Then the comparison below tells
         if ((await answer) === false && alwaysOne.length < 2)
             left.push(`the lock of ${field.name}`);
     }
-    if (alwaysOne.length > 1 && left.length === 0) {
+    if (alwaysOne.length > 1) {
+        // Two of them that exclude each other answer false for the values that
+        // they have as well. So what is selected tells
+        const values = await Promise.all(refused.map((field) => readElements(app, field)));
+        const wrong = refused.filter((field, i) => !sameElements(field.elements, values[i]));
         const differing = await differingFields(app, fields);
-        if (putBacksSent.get(app) === turn) left.push(...differing);
+        if (putBacksSent.get(app) === turn) {
+            left = [...wrong.map((field) => field.name), ...differing];
+        }
     }
     if (left.length > 0) throw new Error(`Qlik refused ${[...new Set(left)].join(', ')}`);
 }

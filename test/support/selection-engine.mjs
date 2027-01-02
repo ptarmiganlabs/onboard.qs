@@ -1256,8 +1256,13 @@ export function selectionApp({
                         // One value that is selected already
                         const isKept = name !== 'lowLevelSelect' || elements.length > 1;
                         const { locked } = selections.get(state).get(field.name);
-                        if (hasAlwaysOne(state, field)) return isKept && (!locked || evenLocked);
                         const others = othersThan(state, field);
+                        if (hasAlwaysOne(state, field)) {
+                            // Refused if another such field excludes the value, though it is there
+                            const fixed = others.filter((one) => hasAlwaysOne(state, one.field));
+                            const isFree = goTogether(field, [elements[0]], fixed);
+                            return isKept && isFree && (!locked || evenLocked);
+                        }
                         const shown = [...had].filter((one) => goTogether(field, [one], others));
                         const isOnlyOne = shown.length === 1 && shown[0] === elements[0];
                         return select(state, field, isOnlyOne && !isKept ? [] : wanted, evenLocked);

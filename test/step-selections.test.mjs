@@ -832,6 +832,21 @@ test('two such fields that exclude each other after a bookmark get their values 
     assert.deepEqual(takeWarnings(), []);
 });
 
+test('two such fields that excluded each other before the tour give no warning', async () => {
+    app.user.alwaysOne('Left', '2');
+    app.user.alwaysOne('Right', 'x');
+    app.saveBookmark('own', { select: { Left: ['1'], Right: ['z'] } });
+    await app.applyBookmark('own');
+    app.user.select('Region', ['North']);
+    const before = app.selected();
+    await startWith(selectValues('Region', 'South'));
+    assert.deepEqual(app.selected(), { ...before, Region: 'South' });
+    await close();
+    // The engine refuses both, although they have their values
+    assert.deepEqual(app.selected(), before);
+    assert.deepEqual(takeWarnings(), []);
+});
+
 test('if two such fields keep each other from getting their values back, the log names them', async () => {
     app.user.alwaysOne('Left', '1');
     app.user.alwaysOne('Right', 'x');
