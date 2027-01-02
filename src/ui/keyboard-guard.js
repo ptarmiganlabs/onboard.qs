@@ -213,6 +213,21 @@ function onKeyEvent(e) {
 }
 
 /**
+ * Keep undo and redo from fields that are behind the last holder. The browser
+ * has one list of them for the whole page, so without this, Cmd+Z in a dialog
+ * takes back what was typed in the editor behind it, or in Sense's own panel.
+ * Sense stops that itself when it gets the key, which it doesn't here. The
+ * event also comes when undo is chosen in the browser's menu.
+ *
+ * @param {InputEvent} e - The event, sent to the field that is about to change.
+ */
+function onBeforeInput(e) {
+    dropHolders();
+    if (holders.length === 0 || !e.inputType?.startsWith('history')) return;
+    if (!holders.at(-1).root()?.contains(e.target)) swallow(e);
+}
+
+/**
  * Give the keys back to the page. A key that is still down stays away from it
  * until it is released: it repeats, and a held Enter on Cancel would otherwise
  * open the editor again, as the focus is then back on Edit Tours.
@@ -269,7 +284,7 @@ function giveKeysBack() {
  * Hold the keyboard for a dialog, until it lets go: no key reaches the page,
  * Tab stays inside the dialog, and Esc is the dialog's wherever the focus is.
  * The browser's own shortcuts still work, and so do all keys in the dialog's
- * fields.
+ * fields. Undo and redo change nothing outside the dialog.
  *
  * Dialogs can open on top of each other. The last one has the keys.
  *
@@ -307,6 +322,7 @@ export function holdKeys(root, { onEscape }) {
         stopListening?.();
         stopListening = listenFirst({
             ...Object.fromEntries(KEY_EVENTS.map((type) => [type, onKeyEvent])),
+            beforeinput: onBeforeInput,
             /**
              * The release goes to another window.
              *

@@ -233,7 +233,7 @@ async function leftovers() {
 
 const NOTHING = { listeners: [], frames: 0 };
 /** What src/ui/keyboard-guard.js listens for. */
-const KEYS_HELD = ['keydown', 'keypress', 'keyup', 'cut', 'copy', 'paste', 'blur'];
+const KEYS_HELD = ['keydown', 'keypress', 'keyup', 'cut', 'copy', 'paste', 'beforeinput', 'blur'];
 
 test('a step can be dragged to every place in the list, and is selected there', async (t) => {
     if (unavailable) return t.skip(unavailable);

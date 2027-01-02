@@ -650,6 +650,7 @@ It listens on the `window` in the capture phase for `keydown`, `keypress`, `keyu
 - **Esc** goes no further in either case, and calls `onEscape` of the dialog on top, once however long the key is held.
 - **Tab** goes round inside the dialog.
 - **The browser's own shortcuts** (with Ctrl, Cmd or Alt, and the F keys) stay the browser's.
+- **Undo and redo** don't change a field outside the dialog on top. `beforeinput` stops them, also when they're chosen in the browser's menu. The browser has one undo list for the whole page, so Cmd+Z in a dialog would otherwise take back what was typed in the editor behind it.
 - **A tour on top of the editor** keeps its keys.
 
 When the last dialog closes, the listeners go. A key that is still down then is kept from Sense until it is released, or a held Enter on **Cancel** would open the editor again.

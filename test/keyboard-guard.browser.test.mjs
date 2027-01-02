@@ -451,6 +451,73 @@ test('fields work as before: typing, copy, paste, undo and the Markdown shortcut
     assert.deepEqual(await page.evaluate(() => window.heard), []);
 });
 
+test('undo leaves the fields behind the open dialog alone', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const title = '.onboard-qs-editor__step-title';
+    /**
+     * Undo or redo, as the browser does for its shortcuts and its Edit menu.
+     *
+     * @param {'undo'|'redo'} command - Which of them.
+     */
+    const press = (command) => page.keyboard.press('KeyZ', { commands: [command] });
+    const text = (selector) => page.$eval(selector, (field) => field.value);
+
+    await openEditor();
+    await page.click(STEP(1));
+    await page.click(title, { count: 3 });
+    await page.keyboard.type('typed');
+    for (const [name, open, isOpen] of [
+        ['the question', () => page.keyboard.press('Escape'), '.oqs-confirm-discard-backdrop'],
+        ['the export dialog', () => page.click(EXPORT), '.onboard-qs-export-dialog-overlay'],
+        ['the preview', () => page.click(PREVIEW), '.driver-popover'],
+    ]) {
+        await open();
+        await page.waitForSelector(isOpen);
+        await press('undo');
+        assert.equal(await text(title), 'typed', name);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.$(isOpen), null, name);
+    }
+    // In the editor again, it is the editor's
+    await page.focus(title);
+    await press('undo');
+    assert.equal(await text(title), 'B');
+    await page.click(EXPORT);
+    await press('redo');
+    assert.equal(await text(title), 'B');
+    await page.keyboard.press('Escape');
+    await press('redo');
+    assert.equal(await text(title), 'typed');
+    await page.close();
+
+    // A field of Sense's own, and one in the dialog
+    await openSheet();
+    await page.evaluate(() => {
+        for (const id of ['theirs', 'dialog']) {
+            const field = document.createElement('input');
+            field.id = `${id}-field`;
+            const box = document.createElement('div');
+            box.id = id;
+            box.append(field);
+            document.body.append(box);
+        }
+    });
+    await page.type('#theirs-field', 'panel');
+    await page.evaluate(() => {
+        window.release = window.onboard.holdKeys(document.getElementById('dialog'), {
+            onEscape: () => {},
+        });
+    });
+    await page.type('#dialog-field', 'ours');
+    await press('undo');
+    assert.equal(await text('#dialog-field'), '');
+    await press('undo');
+    assert.equal(await text('#theirs-field'), 'panel');
+    await page.evaluate(() => window.release());
+    await press('undo');
+    assert.equal(await text('#theirs-field'), '');
+});
+
 test('Tab goes round in the editor and in its dialogs', async (t) => {
     if (unavailable) return t.skip(unavailable);
     await openEditor();
