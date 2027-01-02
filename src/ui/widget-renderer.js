@@ -3,6 +3,7 @@ import { resolveTheme, applyThemeToElement } from '../theme/resolve';
 import { isVisible } from '../util/visibility';
 import { defaultTexts } from '../util/default-texts';
 import { sanitizeIconName } from '../util/sanitize';
+import { holdKeys } from './keyboard-guard';
 
 /**
  * Widget renderer for analysis mode.
@@ -297,18 +298,12 @@ export function openAboutModal(version, buildDate) {
 
     /** Close handler for the about modal. */
     const close = () => {
-        document.removeEventListener('keydown', onKey);
         overlay.remove();
+        releaseKeys();
     };
-    /**
-     * Handle keyboard events; closes the modal on Escape key press.
-     *
-     * @param {KeyboardEvent} e - The keyboard event.
-     */
-    const onKey = (e) => {
-        if (e.key === 'Escape') close();
-    };
-    document.addEventListener('keydown', onKey);
+    // Delete would remove the object from the sheet behind it (#415)
+    const releaseKeys = holdKeys(overlay, { onEscape: close });
+    overlay.focus({ preventScroll: true });
     overlay.querySelector('.onboard-qs-about-close-btn').addEventListener('click', close);
     overlay.addEventListener('click', (e) => {
         if (e.target === overlay) close();

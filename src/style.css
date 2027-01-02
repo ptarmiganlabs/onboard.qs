@@ -445,6 +445,7 @@
 }
 
 /* These hold the focus when no control in them does (#415). It shows on controls only */
+.onboard-qs-about-overlay:focus,
 .onboard-qs-editor-overlay:focus,
 .onboard-qs-import-dialog-overlay:focus,
 .onboard-qs-export-dialog-overlay:focus,

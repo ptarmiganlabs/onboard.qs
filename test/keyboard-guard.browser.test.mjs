@@ -1,6 +1,6 @@
 /**
- * Tests that keys stay with Onboard.qs while its tour editor or Markdown editor
- * is open, and go back to Qlik Sense when it closes (#415). They run the real
+ * Tests that keys stay with Onboard.qs while its tour editor or another of its
+ * dialogs is open, and go back to Qlik Sense when it closes (#415). They run the real
  * src/ui modules in headless Chrome, on a page that listens for keys on the
  * document, as Sense does.
  *
@@ -41,6 +41,7 @@ before(async () => {
             contents: [
                 `export { openTourEditor } from ${source('ui', 'tour-editor.js')};`,
                 `export { holdKeys } from ${source('ui', 'keyboard-guard.js')};`,
+                `export { openAboutModal } from ${source('ui', 'widget-renderer.js')};`,
                 `export { openMarkdownEditorDialog } from ${source('ui', 'markdown-editor-dialog.js')};`,
             ].join('\n'),
             resolveDir: root,
@@ -298,6 +299,15 @@ const DIALOGS = {
         open: openMarkdownDialog,
         dialog: '.oqs-md-editor-backdrop',
         emptyPart: '.oqs-md-editor-title',
+        focusAfter: '#object',
+    },
+    'the About dialog': {
+        open: async () => {
+            await openSheet();
+            await page.evaluate(() => window.onboard.openAboutModal('1.0.0', 'today'));
+        },
+        dialog: '.onboard-qs-about-overlay',
+        emptyPart: '.onboard-qs-about-modal__title',
         focusAfter: '#object',
     },
     'the discard dialog over the Markdown editor': {

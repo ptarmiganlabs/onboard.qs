@@ -641,7 +641,7 @@ flowchart TD
 
 Qlik Sense listens for keys on the document. In edit mode **Delete** removes the selected object from the sheet, and after **Edit Tours** that is the Onboard.qs object itself, with all its tours. So no key may get past the editor ([#415](https://github.com/ptarmiganlabs/onboard.qs/issues/415)).
 
-`holdKeys(root, { onEscape })` in `ui/keyboard-guard.js` sees to that, and returns a function that lets go of the keys. The editor uses it, and so do its import, export and unsaved-changes dialogs, the step preview, a step being dragged, and the Markdown editor dialog. They stack: the last one has the keys.
+`holdKeys(root, { onEscape })` in `ui/keyboard-guard.js` sees to that, and returns a function that lets go of the keys. The editor uses it, and so do its import, export and unsaved-changes dialogs, the step preview, a step being dragged, the Markdown editor dialog and the About dialog. They stack: the last one has the keys.
 
 It listens on the `window` in the capture phase for `keydown`, `keypress`, `keyup`, `cut`, `copy` and `paste`, so it gets them before the page does:
 

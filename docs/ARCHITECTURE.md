@@ -111,6 +111,7 @@ graph TD
     SD --> KG
     MED --> KG
     CD --> KG
+    WR --> KG
     TR --> TB
     TB --> XS
     TB --> SE
