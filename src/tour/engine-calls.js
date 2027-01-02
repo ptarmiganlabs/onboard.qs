@@ -310,10 +310,13 @@ export async function askSessionObject(app, definition, ask) {
             isGood = true;
             return answer;
         }
+        const answer = await askNewObject(app, definition, ask);
+        // Only now: if this had failed too, as without a connection, it would
+        // not be because of the patches
         readers.areRefused = true;
+        return answer;
     } finally {
         // Not awaited: the answer is there
         release(app, reader, isGood, turn);
     }
-    return askNewObject(app, definition, ask);
 }

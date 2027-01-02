@@ -2516,6 +2516,21 @@ test('a selections bar that is missing from an answer does not count as an empty
     }
 });
 
+test('a lost connection is no refusal', async () => {
+    const { createSessionObject } = app;
+    let isLost = true;
+    app.fail('applyPatches', { code: -1 });
+    app.createSessionObject = async (definition) => {
+        if (isLost && definition.qInfo.qType !== 'Reader') throw new Error('no connection');
+        return createSessionObject(definition);
+    };
+    await assert.rejects(ask(BAR), /no connection/);
+    isLost = false;
+    await ask(BAR);
+    await settle();
+    assert.equal(await callsDuring('createSessionObject', () => ask(BAR)), 0);
+});
+
 test('a dropped definition is no refusal', async () => {
     app.fail('applyPatches');
     assert.equal(await runner.withRetries(() => ask(BAR)), 'qSelectionObject');
