@@ -258,7 +258,11 @@ async function listeners() {
     }
     await client.detach();
     const own = ['keydown', 'keypress', 'keyup', 'cut', 'copy', 'paste'];
-    for (const type of own) types.splice(types.indexOf(`document ${type}`), 1);
+    for (const type of own) {
+        const index = types.indexOf(`document ${type}`);
+        assert.notEqual(index, -1, `the test page listens for ${type}`);
+        types.splice(index, 1);
+    }
     return types;
 }
 
@@ -838,6 +842,75 @@ test('the keys are held from the click on Preview, while the actions of the step
     assert.equal(await page.$eval(OVERLAY, (overlay) => overlay.style.display), '');
     assert.equal(await state(), 'open');
     assert.equal(await hasFocus(PREVIEW), true);
+});
+
+test('a preview that fails to close still gives the editor and the keys back', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor();
+    await page.click(STEP(0));
+    await page.click(PREVIEW);
+    await page.waitForSelector('.driver-popover');
+    await page.evaluate(() => {
+        const remove = Element.prototype.removeChild;
+        Element.prototype.removeChild = function (child) {
+            if (!child.classList?.contains('driver-popover')) return remove.call(this, child);
+            Element.prototype.removeChild = remove;
+            window.failed = true;
+            throw new Error('not removed');
+        };
+    });
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => window.failed), true);
+    assert.equal(await page.$eval(OVERLAY, (overlay) => overlay.style.display), '');
+    assert.equal(await hasFocus(PREVIEW), true);
+    assert.deepEqual(await pressHarmfulKeys(), []);
+    await page.keyboard.press('Escape');
+    assert.equal(await state(), 'closed');
+    await page.keyboard.press('Delete');
+    assert.deepEqual(await page.evaluate(() => window.heard), ['keydown Delete', 'keyup Delete']);
+});
+
+test('the Markdown editor opens after a time that it failed to', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openSheet();
+    const opened = await page.evaluate(() => {
+        const create = document.createElement;
+        document.createElement = function (name) {
+            if (name !== 'textarea') return create.call(this, name);
+            document.createElement = create;
+            throw new Error('not created');
+        };
+        return [1, 2].map(() => {
+            try {
+                window.onboard.openMarkdownEditorDialog({ title: 'T', value: '', onSave() {} });
+                return 'opened';
+            } catch (err) {
+                return err.message;
+            }
+        });
+    });
+    assert.deepEqual(opened, ['not created', 'opened']);
+    assert.deepEqual(await pressHarmfulKeys(), []);
+});
+
+test('Dialog size keeps the focus, and its place with the fields it shows', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor();
+    await page.setViewport({ width: 1000, height: 400 });
+    const size = '.onboard-qs-editor__step-dialog-size';
+    await page.click(STEP(0));
+    await page.$eval(size, (select) => select.scrollIntoView({ block: 'center' }));
+    await page.focus(size);
+    const top = () => page.$eval(size, (select) => Math.round(select.getBoundingClientRect().top));
+    const before = await top();
+    await page.select(size, 'custom');
+    assert.equal(await hasFocus(size), true);
+    assert.equal(await top(), before);
+    const scrolled = await page.$eval(
+        '.onboard-qs-editor__panel--detail .onboard-qs-editor__panel-content',
+        (details) => details.scrollTop
+    );
+    assert.ok(scrolled > 0, 'the details are scrolled');
 });
 
 test('the focus scrolls neither the page nor the step list', async (t) => {

@@ -310,6 +310,16 @@ async function drawTourEditor(
         overlay.querySelector('.onboard-qs-editor__panel--steps .onboard-qs-editor__panel-content');
 
     /**
+     * Find the part of the details panel that scrolls. Each render makes a new one.
+     *
+     * @returns {HTMLElement} The element that holds the details.
+     */
+    const detailsElement = () =>
+        overlay.querySelector(
+            '.onboard-qs-editor__panel--detail .onboard-qs-editor__panel-content'
+        );
+
+    /**
      * Scroll the step list, and nothing around it, as little as it takes to
      * show the selected step.
      */
@@ -338,6 +348,8 @@ async function drawTourEditor(
             // Not by its index, which changes when a tour above it is deleted
             const tour = tours[selectedTourIndex];
             const scrollTop = tour === listedTour ? stepListElement().scrollTop : 0;
+            // A control in the details that has them drawn again stays where it is
+            const detailsTop = detailsElement().scrollTop;
             listedTour = tour;
             body.outerHTML = buildEditorInnerHTML(
                 tours,
@@ -350,8 +362,10 @@ async function drawTourEditor(
             lockIfReadOnly();
             stepListElement().scrollTop = scrollTop;
             const target = control && overlay.querySelector(`${control}:enabled`);
-            if (target) target.focus({ preventScroll: true });
-            else if (!overlay.contains(document.activeElement)) {
+            if (target) {
+                target.focus({ preventScroll: true });
+                if (detailsElement().contains(target)) detailsElement().scrollTop = detailsTop;
+            } else if (!overlay.contains(document.activeElement)) {
                 overlay.focus({ preventScroll: true });
             }
         }
@@ -598,15 +612,19 @@ async function drawTourEditor(
                     clearTimeout(autoTimer);
                     window.removeEventListener('click', dismissOnClick, true);
                     activePreviewCleanup = null;
-                    previewClosed();
-                    undoLog.putBack();
-                    tourState?.end();
-                    if (currentHighlight) {
-                        destroyTour(currentHighlight);
-                        currentHighlight = null;
+                    const highlight = currentHighlight;
+                    currentHighlight = null;
+                    try {
+                        previewClosed();
+                        undoLog.putBack();
+                        tourState?.end();
+                        if (highlight) destroyTour(highlight);
+                    } finally {
+                        // There is no second try: without these, the editor would
+                        // stay hidden and the page would stay without keys
+                        overlay.style.display = '';
+                        releasePreviewKeys();
                     }
-                    overlay.style.display = '';
-                    releasePreviewKeys();
                 }
 
                 activePreviewCleanup = restoreEditor;
@@ -783,7 +801,8 @@ async function drawTourEditor(
         if (dialogSizeSelect) {
             dialogSizeSelect.addEventListener('change', (e) => {
                 step.dialogSize = e.target.value;
-                render(); // show/hide custom dimension fields
+                // Show or hide the custom dimension fields
+                render('.onboard-qs-editor__step-dialog-size');
             });
         }
 

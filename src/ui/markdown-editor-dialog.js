@@ -210,7 +210,8 @@ export function closeMarkdownEditorDialog() {
     if (activeBackdrop) {
         activeBackdrop.remove();
         activeBackdrop = null;
-        releaseKeys();
+        // Not set when the dialog failed before it was on the page
+        releaseKeys?.();
         releaseKeys = null;
     }
 }

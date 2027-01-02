@@ -222,7 +222,11 @@ async function leftovers() {
     // Without the ones that keep keys from Sense for as long as the editor is
     // open (#415), one of each. They have to go with it
     if ((await look()).open) {
-        for (const type of KEYS_HELD) types.splice(types.indexOf(type), 1);
+        for (const type of KEYS_HELD) {
+            const index = types.indexOf(type);
+            assert.notEqual(index, -1, `the editor listens for ${type}`);
+            types.splice(index, 1);
+        }
     }
     return { listeners: types, frames };
 }
