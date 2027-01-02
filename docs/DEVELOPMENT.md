@@ -90,6 +90,7 @@ onboard.qs/
     │   ├── widget-renderer.js # Analysis mode: start button and tour dropdown
     │   ├── toolbar-injector.js # Tour button in the Sense toolbar
     │   ├── tour-editor.js    # Full-screen modal editor (3-panel layout)
+    │   ├── step-drag.js      # Dragging of steps in the tour editor
     │   ├── confirm-discard.js # Unsaved-changes confirmation dialog
     │   ├── markdown-editor-dialog.js # Property panel's Markdown editor dialog
     │   └── markdown-toolbar.js # Tabbed Write/Preview Markdown editor

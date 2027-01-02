@@ -107,6 +107,8 @@ _Maintained by [Göran Sander](https://github.com/mountaindude) and supported by
 4. Enter a title and description (Markdown supported).
 5. Click **Save**. Switch to analysis mode and click **Start Tour**.
 
+To change the order of the steps, drag a step to another place in the list. A line shows where it lands, and **Esc** cancels. The **Move up** and **Move down** buttons on each step do the same, one place at a time.
+
 The numbers in the pictures match the steps. Step 1 is in edit mode:
 
 <p align="center">

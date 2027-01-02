@@ -5,6 +5,7 @@ import { detectPlatformType, getPlatformAdapter } from '../platform/index';
 import { exportToursAndTheme, importFromFile, mergeTours } from '../tour/tour-io';
 import { createTabbedMarkdownEditor } from './markdown-toolbar';
 import { confirmDiscardChanges } from './confirm-discard';
+import { enableStepDrag } from './step-drag';
 import { DIALOG_SIZE_OPTIONS, getDialogSize } from '../util/dialog-size';
 import { wrapExpressions, overlayExpressions, readNumberOrFormula } from '../util/expressions';
 import { defaultTexts, newTourTexts } from '../util/default-texts';
@@ -253,12 +254,42 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
     // Prevent Qlik from capturing keyboard events in the modal
     overlay.addEventListener('keydown', (e) => e.stopPropagation());
 
+    // The tour whose steps are listed now
+    let listedTour = tours[selectedTourIndex];
+
+    /**
+     * Find the part of the step panel that scrolls. Each render makes a new one.
+     *
+     * @returns {HTMLElement} The element that holds the steps.
+     */
+    const stepListElement = () =>
+        overlay.querySelector('.onboard-qs-editor__panel--steps .onboard-qs-editor__panel-content');
+
+    /**
+     * Scroll the step list, and nothing around it, as little as it takes to
+     * show the selected step.
+     */
+    function showSelectedStep() {
+        const list = stepListElement();
+        const row = list.querySelector('.onboard-qs-editor__step-item--selected');
+        if (!row) return;
+        const view = list.getBoundingClientRect();
+        const { top, bottom } = row.getBoundingClientRect();
+        if (top < view.top) list.scrollTop -= view.top - top;
+        else if (bottom > view.bottom) list.scrollTop += bottom - view.bottom;
+    }
+
     /**
      * Re-render the editor body panels (preserves header with Save/Cancel).
+     * The step list stays where it is scrolled to, unless it is another tour's.
      */
     function render() {
         const body = overlay.querySelector('.onboard-qs-editor__body');
         if (body) {
+            // Not by its index, which changes when a tour above it is deleted
+            const tour = tours[selectedTourIndex];
+            const scrollTop = tour === listedTour ? stepListElement().scrollTop : 0;
+            listedTour = tour;
             body.outerHTML = buildEditorInnerHTML(
                 tours,
                 sheetObjects,
@@ -268,7 +299,23 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
             );
             attachInnerListeners();
             lockIfReadOnly();
+            stepListElement().scrollTop = scrollTop;
         }
+    }
+
+    /**
+     * Move a step of the selected tour to another place, and select it.
+     *
+     * @param {number} from - The step's index.
+     * @param {number} to - Its index after the move.
+     */
+    function moveStep(from, to) {
+        const { steps } = tours[selectedTourIndex];
+        const [step] = steps.splice(from, 1);
+        steps.splice(to, 0, step);
+        selectedStepIndex = to;
+        render();
+        showSelectedStep();
     }
 
     /**
@@ -379,6 +426,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 });
                 selectedStepIndex = tour.steps.length - 1;
                 render();
+                showSelectedStep();
             });
         }
 
@@ -410,6 +458,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 steps.splice(idx + 1, 0, clone);
                 selectedStepIndex = idx + 1;
                 render();
+                showSelectedStep();
             });
         });
 
@@ -423,11 +472,17 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 const steps = tours[selectedTourIndex].steps;
                 const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
                 if (targetIdx < 0 || targetIdx >= steps.length) return;
-                [steps[idx], steps[targetIdx]] = [steps[targetIdx], steps[idx]];
-                selectedStepIndex = targetIdx;
-                render();
+                moveStep(idx, targetIdx);
             });
         });
+
+        // The same by dragging the row. The number says so, as it has no room
+        // for a handle
+        if (!readOnly && tours[selectedTourIndex]?.steps?.length > 1) {
+            overlay.querySelectorAll('.onboard-qs-editor__step-number').forEach((number) => {
+                number.title = 'Drag to move';
+            });
+        }
 
         // Step detail form inputs
         attachStepDetailListeners();
@@ -943,6 +998,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
     // Attach initial inner listeners
     attachInnerListeners();
     lockIfReadOnly();
+    const stopStepDrag = readOnly ? null : enableStepDrag(overlay, moveStep);
     if (openAtActions) {
         overlay.querySelector('.onboard-qs-editor__actions')?.scrollIntoView({ block: 'center' });
     }
@@ -958,6 +1014,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
             destroyTour(currentHighlight);
             currentHighlight = null;
         }
+        stopStepDrag?.();
         overlay.removeEventListener('keydown', escHandler);
         overlay.remove();
         if (onClose) onClose();

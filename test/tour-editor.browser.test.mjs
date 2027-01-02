@@ -2,8 +2,9 @@
  * Tests for the tour editor, with the real src/ui/tour-editor.js in headless
  * Chrome and a fake model: the "Remember 'seen' for" setting (#374), when the
  * field is shown, what it starts at and what Save stores; the same for "When
- * the tour ends" (#364); and a linked copy of a master item, whose tours are
- * shown read-only (#375).
+ * the tour ends" (#364); a linked copy of a master item, whose tours are
+ * shown read-only (#375); the buttons that move and clone a step; and where
+ * the step list is scrolled to after each click.
  *
  * It uses the puppeteer that md-to-pdf brings in, and the tests are skipped
  * when that or its Chrome isn't there.
@@ -273,6 +274,281 @@ test('When the tour ends is kept when switching tours, and Save stores what was 
             // A value from a later version is left for it, and a new tour puts back
             ['keep', 'restore', null, 'askTheUser', 'restore']
         );
+    } finally {
+        await page.close();
+    }
+});
+
+/**
+ * Three steps as a saved tour can hold them, one of them with everything the
+ * editor must carry along: Qlik's cId, actions, waitForRedraw and a key from
+ * a later version.
+ *
+ * @returns {object[]} The steps.
+ */
+const threeSteps = () => [
+    { cId: 'c1', selectorType: 'none', popoverTitle: 'One' },
+    {
+        cId: 'c2',
+        selectorType: 'object',
+        targetObjectId: 'chart1',
+        popoverTitle: "='Two ' & Year(Today())",
+        actions: [{ type: 'setVariable', variable: 'vYear', value: '1' }],
+        waitForRedraw: true,
+        fromLaterVersion: { kept: true },
+    },
+    { cId: 'c3', selectorType: 'css', customCssSelector: '#three', popoverTitle: 'Three' },
+];
+
+/**
+ * Click a button in a step's row.
+ *
+ * @param {number} index - The step's index.
+ * @param {string} button - Selector of the button.
+ * @returns {Promise<void>} Resolves once the click has been handled.
+ */
+const clickStepButton = (index, button) =>
+    page.click(`.onboard-qs-editor__step-item[data-step-index="${index}"] ${button}`);
+
+/**
+ * Read the step list.
+ *
+ * @returns {Promise<{numbers: string[], titles: string[], selected: number, detail: string|null}>}
+ *   The numbers and titles shown, the index of the selected row (-1 if there is none), and the
+ *   title in the step's details.
+ */
+const stepList = () =>
+    page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.onboard-qs-editor__step-item')];
+        const text = (row, part) =>
+            row.querySelector(`.onboard-qs-editor__step-${part}`).textContent;
+        return {
+            numbers: rows.map((row) => text(row, 'number')),
+            titles: rows.map((row) => text(row, 'title-preview').replace(' — ', '')),
+            selected: rows.findIndex((row) =>
+                row.classList.contains('onboard-qs-editor__step-item--selected')
+            ),
+            detail: document.querySelector('.onboard-qs-editor__step-title')?.value ?? null,
+        };
+    });
+
+/**
+ * Save, and read the first tour's steps as they were stored, without the
+ * wrapping that formulas get.
+ *
+ * @returns {Promise<object[]>} The steps.
+ */
+const saveSteps = async () => {
+    await page.click('.onboard-qs-editor__save');
+    await page.waitForFunction(() => window.saved.length > 0);
+    return page.evaluate(() => window.saved.at(-1).tours[0].steps);
+};
+
+test('Move up and Move down move a step one place, select it and keep all it holds', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const [one, two, three] = threeSteps();
+    await openEditor([tour('moves', { steps: [one, two, three] })]);
+    try {
+        await clickStepButton(1, '[data-direction="down"]');
+        assert.deepEqual(await stepList(), {
+            numbers: ['1', '2', '3'],
+            titles: ['One', 'Three', two.popoverTitle],
+            selected: 2,
+            detail: two.popoverTitle,
+        });
+        await clickStepButton(2, '[data-direction="up"]');
+        await clickStepButton(1, '[data-direction="up"]');
+        assert.deepEqual(await stepList(), {
+            numbers: ['1', '2', '3'],
+            titles: [two.popoverTitle, 'One', 'Three'],
+            selected: 0,
+            detail: two.popoverTitle,
+        });
+
+        const stored = await saveSteps();
+        assert.deepEqual(
+            stored.map((step) => step.cId),
+            ['c2', 'c1', 'c3']
+        );
+        // The title is a formula, so Save wraps it
+        const { popoverTitle, ...rest } = stored[0];
+        const { popoverTitle: title, ...expected } = two;
+        assert.deepEqual(rest, expected);
+        assert.ok(JSON.stringify(popoverTitle).includes(title));
+        assert.deepEqual(stored.slice(1), [one, three]);
+    } finally {
+        await page.close();
+    }
+});
+
+test('a step can not be moved past either end of the list', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([tour('ends', { steps: threeSteps() }), tour('single')]);
+    const disabled = () =>
+        page.evaluate(() =>
+            [...document.querySelectorAll('.onboard-qs-editor__move-step')].map((b) => b.disabled)
+        );
+    try {
+        assert.deepEqual(await disabled(), [true, false, false, false, false, true]);
+        await pick(1);
+        assert.deepEqual(await disabled(), [true, true]);
+    } finally {
+        await page.close();
+    }
+});
+
+test('Clone puts a copy of the step after it and selects the copy, without the cId', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const [one, two, three] = threeSteps();
+    await openEditor([tour('clones', { steps: [one, two, three] })]);
+    try {
+        await clickStepButton(1, '.onboard-qs-editor__clone-step');
+        const { titles, selected } = await stepList();
+        assert.deepEqual(titles, ['One', two.popoverTitle, two.popoverTitle, 'Three']);
+        assert.equal(selected, 2);
+        const stored = await saveSteps();
+        assert.deepEqual(
+            stored.map((step) => step.cId),
+            ['c1', 'c2', undefined, 'c3']
+        );
+        assert.deepEqual(stored[2].actions, two.actions);
+    } finally {
+        await page.close();
+    }
+});
+
+const STEP_LIST = '.onboard-qs-editor__panel--steps .onboard-qs-editor__panel-content';
+
+/**
+ * Open the editor with its own styles, so that a long step list scrolls.
+ *
+ * @param {object[]} tours - Tour configurations.
+ * @returns {Promise<void>} Resolves once the editor is open.
+ */
+async function openStyledEditor(tours) {
+    await openEditor(tours);
+    await page.addStyleTag({ path: path.join(root, 'src', 'style.css') });
+}
+
+/**
+ * A tour with many steps.
+ *
+ * @param {string} tourId - Tour ID.
+ * @param {number} count - How many.
+ * @returns {object} The tour.
+ */
+const longTour = (tourId, count) =>
+    tour(tourId, {
+        steps: Array.from({ length: count }, (_, i) => ({
+            selectorType: 'none',
+            popoverTitle: `Step ${i + 1}`,
+        })),
+    });
+
+/**
+ * Scroll the step list.
+ *
+ * @param {number} top - Where to.
+ * @returns {Promise<void>} Resolves once it is done.
+ */
+const scrollSteps = (top) =>
+    page.$eval(
+        STEP_LIST,
+        (list, top) => {
+            list.scrollTop = top;
+        },
+        top
+    );
+
+/**
+ * Read where the step list is scrolled to.
+ *
+ * @returns {Promise<{top: number, selectedShown: boolean}>} Its position, and whether all of the
+ *   selected step is in view.
+ */
+const stepScroll = () =>
+    page.$eval(STEP_LIST, (list) => {
+        const box = list.getBoundingClientRect();
+        const row = list
+            .querySelector('.onboard-qs-editor__step-item--selected')
+            ?.getBoundingClientRect();
+        return {
+            top: list.scrollTop,
+            selectedShown: !!row && row.top >= box.top - 1 && row.bottom <= box.bottom + 1,
+        };
+    });
+
+test('the step list stays where it is scrolled to, and shows a step that was moved, cloned or added', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openStyledEditor([longTour('long', 50), longTour('other', 50)]);
+    try {
+        await scrollSteps(1200);
+        await clickStepButton(35, '.onboard-qs-editor__step-number');
+        assert.deepEqual(await stepScroll(), { top: 1200, selectedShown: true }, 'click');
+        await clickStepButton(35, '[data-direction="up"]');
+        assert.deepEqual(await stepScroll(), { top: 1200, selectedShown: true }, 'move');
+        await clickStepButton(35, '.onboard-qs-editor__delete-step');
+        assert.equal((await stepScroll()).top, 1200, 'delete');
+        await set('.onboard-qs-editor__step-selector-type', 'css');
+        assert.equal((await stepScroll()).top, 1200, 'a change in the details');
+
+        // Moved or cloned out of view, at the lower and the upper edge
+        const edge = (first) =>
+            page.$eval(
+                STEP_LIST,
+                (list, first) => {
+                    const box = list.getBoundingClientRect();
+                    const rows = [...list.querySelectorAll('.onboard-qs-editor__step-item')];
+                    const inView = rows.filter((row) => {
+                        const { top, bottom } = row.getBoundingClientRect();
+                        return top >= box.top && bottom <= box.bottom;
+                    });
+                    return Number(inView.at(first ? 0 : -1).dataset.stepIndex);
+                },
+                first
+            );
+        await scrollSteps(600);
+        await clickStepButton(await edge(false), '[data-direction="down"]');
+        let now = await stepScroll();
+        assert.ok(now.selectedShown && now.top > 600 && now.top < 700, `down: ${now.top}`);
+        await scrollSteps(600);
+        await clickStepButton(await edge(true), '[data-direction="up"]');
+        now = await stepScroll();
+        assert.ok(now.selectedShown && now.top < 600 && now.top > 500, `up: ${now.top}`);
+        await scrollSteps(600);
+        await clickStepButton(await edge(false), '.onboard-qs-editor__clone-step');
+        now = await stepScroll();
+        assert.ok(now.selectedShown && now.top > 600 && now.top < 700, `clone: ${now.top}`);
+
+        await scrollSteps(0);
+        await page.click('.onboard-qs-editor__add-step');
+        now = await stepScroll();
+        assert.ok(now.selectedShown && now.top > 1000, `add: ${now.top}`);
+    } finally {
+        await page.close();
+    }
+});
+
+test('another tour shows its steps from the top, also one that takes the place of the first', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openStyledEditor([longTour('long', 50), longTour('other', 50), longTour('last', 50)]);
+    try {
+        await scrollSteps(1200);
+        await pick(1);
+        assert.equal((await stepScroll()).top, 0);
+        // The same tour, at another index once the one above it is gone
+        await pick(2);
+        await scrollSteps(700);
+        await page.click('.onboard-qs-editor__delete-tour[data-tour-index="0"]');
+        assert.equal((await stepScroll()).top, 700);
+        // Another tour, at the same index
+        await pick(0);
+        await scrollSteps(700);
+        await page.click('.onboard-qs-editor__delete-tour[data-tour-index="0"]');
+        assert.equal((await stepScroll()).top, 0);
+        await scrollSteps(700);
+        await page.click('.onboard-qs-editor__clone-tour[data-tour-index="0"]');
+        assert.equal((await stepScroll()).top, 0);
     } finally {
         await page.close();
     }
