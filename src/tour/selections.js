@@ -69,6 +69,7 @@ const LIST_PATH = '/qListObjectDef';
  * @typedef {object} SelectedField
  * @property {string} state - The alternate state, or `$`.
  * @property {string} name - The field's name, or the formula of a calculated field.
+ * @property {string} text - What the selections bar shows: the values if they are few, or how many.
  * @property {boolean} locked - Whether the field is locked.
  * @property {boolean} alwaysOne - Whether it always has one selected value.
  * @property {number} count - How many values are selected.
@@ -87,53 +88,49 @@ const LIST_PATH = '/qListObjectDef';
 const inBrackets = (name) => (name.startsWith('=') ? name : `[${name.replaceAll(']', ']]')}]`);
 
 /**
- * Read one state's part of the selections bar.
- *
- * @param {object} app - The app.
- * @param {string} state - The state.
- *
- * @returns {Promise<Array<Omit<SelectedField, 'elements'|'select'|'lock'>>>} Its fields, in the
- *   engine's order, which isn't that of selecting.
- */
-const readBar = (app, state) =>
-    withRetries(() =>
-        askSessionObject(
-            app,
-            { qInfo: { qType: 'CurrentSelections' }, qSelectionObjectDef: { qStateName: state } },
-            async (object) => {
-                const layout = await object.getLayout();
-                // There is always a list, empty if nothing is selected. Without one, this
-                // fails and is tried again, rather than say that nothing is
-                return layout.qSelectionObject.qSelections.map((item) => {
-                    const counts = item.qStateCounts;
-                    return {
-                        state,
-                        name: item.qField,
-                        locked: item.qLocked === true,
-                        alwaysOne: item.qOneAndOnlyOne === true,
-                        // qSelectedCount leaves out those that a later selection excludes
-                        count:
-                            counts.qSelected +
-                            counts.qSelectedExcluded +
-                            counts.qLocked +
-                            counts.qLockedExcluded,
-                    };
-                });
-            }
-        )
-    );
-
-/**
- * Read the selections bar of every state.
+ * Read the selections bar of every state. They are all read through one
+ * object, so what is given is from one moment.
  *
  * @param {object} app - The app.
  *
- * @returns {Promise<Array<Omit<SelectedField, 'elements'|'select'|'lock'>>>} The fields of all states.
+ * @returns {Promise<Array<Omit<SelectedField, 'elements'|'select'|'lock'>>>} The fields of all
+ *   states, each state's in the engine's order, which isn't that of selecting.
  */
 async function readBars(app) {
     const { qStateNames } = await withRetries(async () => app.getAppLayout());
     const states = [...new Set([DEFAULT_STATE, ...(qStateNames ?? [])])];
-    return (await Promise.all(states.map((state) => readBar(app, state)))).flat();
+    return withRetries(() =>
+        askSessionObject(
+            app,
+            {
+                qInfo: { qType: 'CurrentSelections' },
+                bars: states.map((state) => ({ qSelectionObjectDef: { qStateName: state } })),
+            },
+            async (object) => {
+                const { bars } = await object.getLayout();
+                // There is always a list, empty if nothing is selected. Without one, this
+                // fails and is tried again, rather than say that nothing is
+                return states.flatMap((state, i) =>
+                    bars[i].qSelectionObject.qSelections.map((item) => {
+                        const counts = item.qStateCounts;
+                        return {
+                            state,
+                            name: item.qField,
+                            text: item.qSelected,
+                            locked: item.qLocked === true,
+                            alwaysOne: item.qOneAndOnlyOne === true,
+                            // qSelectedCount leaves out those that a later selection excludes
+                            count:
+                                counts.qSelected +
+                                counts.qSelectedExcluded +
+                                counts.qLocked +
+                                counts.qLockedExcluded,
+                        };
+                    })
+                );
+            }
+        )
+    );
 }
 
 /**
@@ -429,9 +426,9 @@ export async function putSelectionsBack(app, fields) {
         const values = await Promise.all(refused.map((field) => readElements(app, field)));
         const wrong = refused.filter((field, i) => !sameElements(field.elements, values[i]));
         const differing = await differingFields(app, fields);
-        if (putBacksSent.get(app) === turn) {
-            left = [...wrong.map((field) => field.name), ...differing];
-        }
+        // After a later put-back, that one tells whether everything is back
+        const isLatest = putBacksSent.get(app) === turn;
+        left = isLatest ? [...wrong.map((field) => field.name), ...differing] : [];
     }
     if (left.length > 0) throw new Error(`Qlik refused ${[...new Set(left)].join(', ')}`);
 }

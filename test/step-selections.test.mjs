@@ -1198,6 +1198,44 @@ test('another value instead of one selected, with the count the same, is noticed
     assert.deepEqual(app.selected(), { Product: 'Hats' });
 });
 
+test('what the user selects while the selections are read is theirs, in an app with many states too', async () => {
+    const model = { states: ['Compare', 'B', 'C', 'D', 'E'] };
+    let tried = 0;
+    for (const name of ['applyPatches', 'layout of CurrentSelections', 'getListObjectData']) {
+        // Another value of a field that always has one doesn't change how many there are
+        for (const [field, value] of [
+            ['Region', 'South'],
+            ['Year', '2024'],
+        ]) {
+            for (let nth = 1; nth <= 12; nth++) {
+                runner.reset();
+                useApp(model);
+                app.user.alwaysOne('Region', 'North');
+                app.user.select('Product', ['Hats'], 'E');
+                let count = 0;
+                let isBefore = false;
+                app.during(
+                    name,
+                    () => {
+                        count += 1;
+                        if (count !== nth || app.calls.includes('clearAll')) return;
+                        isBefore = true;
+                        app.user.select(field, [value]);
+                    },
+                    Infinity
+                );
+                await startWith(clearAll);
+                await close();
+                if (!isBefore) continue;
+                tried += 1;
+                assert.equal(app.selected()[field], value, `${name} ${nth}`);
+                assert.equal(app.selected()['E Product'], 'Hats', `${name} ${nth}`);
+            }
+        }
+    }
+    assert.ok(tried > 10, `${tried} moments`);
+});
+
 test('selected values that are missing from an answer are asked for again', async () => {
     app.user.select('Region', ['North', 'South']);
     const { createSessionObject } = app;
@@ -1640,6 +1678,29 @@ test('closing the tour while Previous is putting selections back ends with the f
         // The first put-back finds other values than its own by now, which is right
         assert.deepEqual(takeWarnings(), []);
     }
+});
+
+test('nor does one that is replaced log two such fields that excluded each other before the tour', async () => {
+    app.user.alwaysOne('Left', '2');
+    app.user.alwaysOne('Right', 'x');
+    app.saveBookmark('own', { select: { Left: ['1'], Right: ['z'] } });
+    await app.applyBookmark('own');
+    app.user.select('Region', ['North']);
+    const before = app.selected();
+    await start([
+        step('One', [selectValues('Region', 'South')]),
+        step('Two', [selectValues('Region', 'West')]),
+    ]);
+    await runner.clickNext();
+    const answers = app.holdAnswers('clearAll');
+    const moving = runner.clickPrevious();
+    await answers.called();
+    runner.closeByUser();
+    answers.release();
+    await moving;
+    await settle();
+    assert.deepEqual(app.selected(), before);
+    assert.deepEqual(takeWarnings(), []);
 });
 
 test('a put-back whose clearing alone fails is logged too', async () => {

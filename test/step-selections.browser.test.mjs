@@ -112,22 +112,26 @@ function installApp(contents) {
             };
         },
         CurrentSelections: async () => ({
-            qSelectionObject: {
-                qSelections:
-                    window.selected.length === 0
-                        ? []
-                        : [
-                              {
-                                  qField: 'Region',
-                                  qStateCounts: {
-                                      qSelected: window.selected.length,
-                                      qSelectedExcluded: 0,
-                                      qLocked: 0,
-                                      qLockedExcluded: 0,
-                                  },
-                              },
-                          ],
-            },
+            bars: [
+                {
+                    qSelectionObject: {
+                        qSelections:
+                            window.selected.length === 0
+                                ? []
+                                : [
+                                      {
+                                          qField: 'Region',
+                                          qStateCounts: {
+                                              qSelected: window.selected.length,
+                                              qSelectedExcluded: 0,
+                                              qLocked: 0,
+                                              qLockedExcluded: 0,
+                                          },
+                                      },
+                                  ],
+                    },
+                },
+            ],
         }),
         FieldValues: async ({ qHyperCubeDef }) => {
             if (!qHyperCubeDef) return { qListObject: { qSize: { qcy: region.length } } };
@@ -149,7 +153,7 @@ function installApp(contents) {
      */
     const typeOf = (definition) =>
         ({
-            qSelectionObjectDef: 'CurrentSelections',
+            bars: 'CurrentSelections',
             qVariableListDef: 'VariableList',
             qFieldListDef: 'FieldList',
             qBookmarkListDef: 'BookmarkList',

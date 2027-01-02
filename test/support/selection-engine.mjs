@@ -1142,10 +1142,10 @@ export function selectionApp({
                 qTotal: field.values.length,
                 // Without those that a later selection excludes
                 qSelectedCount: selected,
-                qSelected: [...elements]
-                    .slice(0, 6)
-                    .map((element) => field.values[element].text)
-                    .join(', '),
+                qSelected:
+                    elements.size > 6
+                        ? `${elements.size} of ${field.values.length}`
+                        : [...elements].map((element) => field.values[element].text).join(', '),
                 qStateCounts: {
                     qLocked: count('L'),
                     qSelected: count('S'),
@@ -1177,6 +1177,7 @@ export function selectionApp({
                 },
             };
         }
+        if (definition.bars) return { bars: definition.bars.map(layoutFor) };
         if (definition.qSelectionObjectDef) {
             const { qStateName = DEFAULT } = definition.qSelectionObjectDef;
             return { qSelectionObject: { qSelections: barOf(qStateName) } };
@@ -1325,6 +1326,7 @@ export function selectionApp({
      */
     const purposeOf = (definition) =>
         ({
+            bars: 'CurrentSelections',
             qSelectionObjectDef: 'CurrentSelections',
             qListObjectDef: 'FieldValues',
             qHyperCubeDef: 'FieldValues',
@@ -1353,6 +1355,14 @@ export function selectionApp({
         let defined = 0;
         const current = () => `${version} ${defined}`;
         const layout = {};
+        // Also the parts of it, for whoever has kept one
+        const empty = (part) => {
+            for (const value of Object.values(part)) {
+                if (value && typeof value === 'object') empty(value);
+            }
+            if (Array.isArray(part)) part.length = 0;
+            else for (const key of Object.keys(part)) delete part[key];
+        };
         const definition = () => ({ ...properties, ...patched });
         const inObject = (call) =>
             app.objects.has(id) ? call() : Promise.reject(engineError(-32602, 'Invalid handle'));
@@ -1373,7 +1383,7 @@ export function selectionApp({
                 if (found) result.qListObject.qSize.qcy = found.size;
                 return result;
             });
-            for (const key of Object.keys(layout)) delete layout[key];
+            empty(layout);
             heard = now;
             return Object.assign(layout, given);
         };
