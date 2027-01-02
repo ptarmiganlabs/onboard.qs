@@ -2,8 +2,8 @@
  * Tests for the tour editor, with the real src/ui/tour-editor.js in headless
  * Chrome and a fake model: the "Remember 'seen' for" setting (#374), when the
  * field is shown, what it starts at and what Save stores; the same for "When
- * the tour ends" (#364); and a linked copy of a master item, whose tours are
- * shown read-only (#375).
+ * the tour ends" (#364); a linked copy of a master item, whose tours are
+ * shown read-only (#375); and the buttons that move and clone a step.
  *
  * It uses the puppeteer that md-to-pdf brings in, and the tests are skipped
  * when that or its Chrome isn't there.
@@ -273,6 +273,144 @@ test('When the tour ends is kept when switching tours, and Save stores what was 
             // A value from a later version is left for it, and a new tour puts back
             ['keep', 'restore', null, 'askTheUser', 'restore']
         );
+    } finally {
+        await page.close();
+    }
+});
+
+/**
+ * Three steps as a saved tour can hold them, one of them with everything the
+ * editor must carry along: Qlik's cId, actions, waitForRedraw and a key from
+ * a later version.
+ *
+ * @returns {object[]} The steps.
+ */
+const threeSteps = () => [
+    { cId: 'c1', selectorType: 'none', popoverTitle: 'One' },
+    {
+        cId: 'c2',
+        selectorType: 'object',
+        targetObjectId: 'chart1',
+        popoverTitle: "='Two ' & Year(Today())",
+        actions: [{ type: 'setVariable', variable: 'vYear', value: '1' }],
+        waitForRedraw: true,
+        fromLaterVersion: { kept: true },
+    },
+    { cId: 'c3', selectorType: 'css', customCssSelector: '#three', popoverTitle: 'Three' },
+];
+
+/**
+ * Click a button in a step's row.
+ *
+ * @param {number} index - The step's index.
+ * @param {string} button - Selector of the button.
+ * @returns {Promise<void>} Resolves once the click has been handled.
+ */
+const clickStepButton = (index, button) =>
+    page.click(`.onboard-qs-editor__step-item[data-step-index="${index}"] ${button}`);
+
+/**
+ * Read the step list.
+ *
+ * @returns {Promise<{numbers: string[], titles: string[], selected: number, detail: string|null}>}
+ *   The numbers and titles shown, the index of the selected row (-1 if there is none), and the
+ *   title in the step's details.
+ */
+const stepList = () =>
+    page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.onboard-qs-editor__step-item')];
+        const text = (row, part) =>
+            row.querySelector(`.onboard-qs-editor__step-${part}`).textContent;
+        return {
+            numbers: rows.map((row) => text(row, 'number')),
+            titles: rows.map((row) => text(row, 'title-preview').replace(' — ', '')),
+            selected: rows.findIndex((row) =>
+                row.classList.contains('onboard-qs-editor__step-item--selected')
+            ),
+            detail: document.querySelector('.onboard-qs-editor__step-title')?.value ?? null,
+        };
+    });
+
+/**
+ * Save, and read the first tour's steps as they were stored, without the
+ * wrapping that formulas get.
+ *
+ * @returns {Promise<object[]>} The steps.
+ */
+const saveSteps = async () => {
+    await page.click('.onboard-qs-editor__save');
+    await page.waitForFunction(() => window.saved.length > 0);
+    return page.evaluate(() => window.saved.at(-1).tours[0].steps);
+};
+
+test('Move up and Move down move a step one place, select it and keep all it holds', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const [one, two, three] = threeSteps();
+    await openEditor([tour('moves', { steps: [one, two, three] })]);
+    try {
+        await clickStepButton(1, '[data-direction="down"]');
+        assert.deepEqual(await stepList(), {
+            numbers: ['1', '2', '3'],
+            titles: ['One', 'Three', two.popoverTitle],
+            selected: 2,
+            detail: two.popoverTitle,
+        });
+        await clickStepButton(2, '[data-direction="up"]');
+        await clickStepButton(1, '[data-direction="up"]');
+        assert.deepEqual(await stepList(), {
+            numbers: ['1', '2', '3'],
+            titles: [two.popoverTitle, 'One', 'Three'],
+            selected: 0,
+            detail: two.popoverTitle,
+        });
+
+        const stored = await saveSteps();
+        assert.deepEqual(
+            stored.map((step) => step.cId),
+            ['c2', 'c1', 'c3']
+        );
+        // The title is a formula, so Save wraps it
+        const { popoverTitle, ...rest } = stored[0];
+        const { popoverTitle: title, ...expected } = two;
+        assert.deepEqual(rest, expected);
+        assert.ok(JSON.stringify(popoverTitle).includes(title));
+        assert.deepEqual(stored.slice(1), [one, three]);
+    } finally {
+        await page.close();
+    }
+});
+
+test('a step can not be moved past either end of the list', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor([tour('ends', { steps: threeSteps() }), tour('single')]);
+    const disabled = () =>
+        page.evaluate(() =>
+            [...document.querySelectorAll('.onboard-qs-editor__move-step')].map((b) => b.disabled)
+        );
+    try {
+        assert.deepEqual(await disabled(), [true, false, false, false, false, true]);
+        await pick(1);
+        assert.deepEqual(await disabled(), [true, true]);
+    } finally {
+        await page.close();
+    }
+});
+
+test('Clone puts a copy of the step after it and selects the copy, without the cId', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const [one, two, three] = threeSteps();
+    await openEditor([tour('clones', { steps: [one, two, three] })]);
+    try {
+        await clickStepButton(1, '.onboard-qs-editor__clone-step');
+        const { titles, selected } = await stepList();
+        assert.deepEqual(titles, ['One', two.popoverTitle, two.popoverTitle, 'Three']);
+        assert.equal(selected, 2);
+        const stored = await saveSteps();
+        assert.deepEqual(
+            stored.map((step) => step.cId),
+            ['c1', 'c2', undefined, 'c3']
+        );
+        assert.deepEqual(stored[2].actions, two.actions);
     } finally {
         await page.close();
     }
