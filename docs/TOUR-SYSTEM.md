@@ -341,7 +341,7 @@ To add an action type, add its function to `runners`, its fields to `ACTION_FIEL
 
 ### Selections and bookmarks in step actions
 
-The engine behaviour in this section was measured through the engine API on Qlik engines 12.2759 (Qlik Sense May 2026) and 12.2941 (November 2026), which gave the same answers. Nothing has been tried on Qlik Cloud.
+The engine behaviour in this section was measured through the engine API on Qlik engines 12.2759 (Qlik Sense May 2026) and 12.2941 (November 2026), which gave the same answers. What the code relies on was checked again on Qlik Cloud, engine 12.3056, in January 2027, with the same result: selecting, locks, "always one selected value" fields, bookmarks, texts that Qlik can read as something else, and soft patches on a session object. There a call took about 40 ms, and a step with one action about 20 calls one after another.
 
 **Why the selected values are noted, and not a bookmark.** Four ways of putting selections back were compared, each with 22 states before the tour and 7 things a tour can do to them, 154 cases in all:
 

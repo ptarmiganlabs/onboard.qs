@@ -351,7 +351,7 @@ How the actions run:
 - **A step stays in the tour once its actions have run**, also if they make its own show condition 0. **Previous** can then go back to it, and undo it. With [Update expressions at each step](#update-expressions-at-each-step) on, an earlier step without actions leaves the tour while its show condition is 0, also when the step being shown caused that. If it was the only earlier step, **Previous** is disabled.
 - **Wait for the target object to redraw before showing the popover** is a setting for steps with a sheet object as target. The popover is shown once the object has its new values and has been drawn, or after 5 seconds. It is turned on when you add a step's first action.
 - **Preview This Step runs the actions too**, and closing the preview puts everything back, whatever the tour does when it ends.
-- **The actions for selections and bookmarks are not yet tested on Qlik Cloud.** They have been developed for Qlik Sense Enterprise on Windows.
+- **On Qlik Cloud, a step with actions can take a second or more longer to show.** Each action needs several answers from Qlik, one after another, and each has to come over the internet. The actions are tested there as the owner of an app, but not yet as a user who can only view it.
 
 A step's own title and description are evaluated before its actions run. For them to use the new values and selections, turn on the tour's [Update expressions at each step](#update-expressions-at-each-step).
 
@@ -440,7 +440,7 @@ Good to know:
 - **A browser tab that is closed during a tour leaves the state as it was,** until a sheet with an Onboard.qs object is opened in the same session.
 - **Two browser tabs with the same app can share a session, and so the variables.** Opening the app in a second tab during a tour then makes the variables say that no tour is running, until the tour moves to another step.
 - **A bookmark that is saved with variable values during a tour** holds the state too, and brings it back when it is applied. The next tour puts it right. If a [step action](#step-actions) applies the bookmark, the tour publishes its own state again at once.
-- **Not yet tested on Qlik Cloud.** The setting has been developed for Qlik Sense Enterprise on Windows. If the variables can't be created, the tours run as usual.
+- **On Qlik Cloud, the setting is tested as the owner of an app,** but not yet as a user who can only view it. If the variables can't be created, the tours run as usual.
 
 ### Step Dialog Size
 
