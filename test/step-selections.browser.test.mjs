@@ -141,13 +141,34 @@ function installApp(contents) {
             };
         },
     };
+    /**
+     * What a session object is for.
+     *
+     * @param {object} definition - Its definition.
+     * @returns {string} A name in `layouts`.
+     */
+    const typeOf = (definition) =>
+        ({
+            qSelectionObjectDef: 'CurrentSelections',
+            qVariableListDef: 'VariableList',
+            qFieldListDef: 'FieldList',
+            qBookmarkListDef: 'BookmarkList',
+        })[Object.keys(definition)[0]] ?? 'FieldValues';
     window.app = {
-        createSessionObject: async (definition) => {
-            const type = definition.qInfo.qType;
-            window.asked.push(type);
+        createSessionObject: async () => {
+            let definition = {};
             return {
-                id: type,
-                getLayout: () => layouts[type](definition),
+                id: 'reader',
+                applyPatches: async (patches) => {
+                    for (const { qPath, qValue } of patches) {
+                        definition[qPath.slice(1)] = JSON.parse(qValue);
+                    }
+                    window.asked.push(typeOf(definition));
+                },
+                clearSoftPatches: async () => {
+                    definition = {};
+                },
+                getLayout: () => layouts[typeOf(definition)](definition),
                 getListObjectData: async () => [{ qMatrix: cells(region) }],
             };
         },

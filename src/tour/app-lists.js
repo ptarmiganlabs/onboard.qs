@@ -23,13 +23,18 @@ const sorted = (names) =>
 /**
  * Ask the engine for a list of what the app has.
  *
+ * @template T
  * @param {object} app - The app.
  * @param {object} definition - Properties of the object that gives the list.
+ * @param {(layout: object|undefined) => T} pick - Takes what is wanted out of that object's layout,
+ *   which must not be used later.
  *
- * @returns {Promise<object>} That object's layout.
+ * @returns {Promise<T>} What is wanted.
  */
-const readList = (app, definition) =>
-    withRetries(() => askSessionObject(app, definition, async (list) => list.getLayout()));
+const readList = (app, definition, pick) =>
+    withRetries(() =>
+        askSessionObject(app, definition, async (list) => pick(await list.getLayout()))
+    );
 
 /**
  * List the variables in an app, without the reserved and system ones.
@@ -40,11 +45,11 @@ const readList = (app, definition) =>
  */
 export async function listVariables(app) {
     try {
-        const layout = await readList(app, {
-            qInfo: { qType: 'VariableList' },
-            qVariableListDef: { qType: 'variable' },
-        });
-        return sorted((layout?.qVariableList?.qItems || []).map((item) => item?.qName));
+        return await readList(
+            app,
+            { qInfo: { qType: 'VariableList' }, qVariableListDef: { qType: 'variable' } },
+            (layout) => sorted((layout?.qVariableList?.qItems || []).map((item) => item?.qName))
+        );
     } catch (err) {
         logger.warn('Could not list the variables in the app:', err);
         return [];
@@ -61,17 +66,19 @@ export async function listVariables(app) {
  */
 export async function listFields(app) {
     try {
-        const layout = await readList(app, {
-            qInfo: { qType: 'FieldList' },
-            qFieldListDef: { qShowDerivedFields: true },
-        });
-        const names = (layout?.qFieldList?.qItems || []).flatMap((item) => [
-            item?.qName,
-            ...(item?.qDerivedFieldData?.qDerivedFieldLists || []).flatMap((calendar) =>
-                (calendar?.qFieldDefs || []).map((field) => field?.qName)
-            ),
-        ]);
-        return sorted(names);
+        return await readList(
+            app,
+            { qInfo: { qType: 'FieldList' }, qFieldListDef: { qShowDerivedFields: true } },
+            (layout) =>
+                sorted(
+                    (layout?.qFieldList?.qItems || []).flatMap((item) => [
+                        item?.qName,
+                        ...(item?.qDerivedFieldData?.qDerivedFieldLists || []).flatMap((calendar) =>
+                            (calendar?.qFieldDefs || []).map((field) => field?.qName)
+                        ),
+                    ])
+                )
+        );
     } catch (err) {
         logger.warn('Could not list the fields in the app:', err);
         return [];
@@ -97,18 +104,22 @@ export async function listFields(app) {
  */
 export async function listBookmarks(app) {
     try {
-        const layout = await readList(app, {
-            qInfo: { qType: 'BookmarkList' },
-            qBookmarkListDef: { qType: 'bookmark', qData: { title: '/qMetaDef/title' } },
-        });
-        return (layout?.qBookmarkList?.qItems || [])
-            .filter((item) => typeof item?.qInfo?.qId === 'string')
-            .map((item) => ({
-                id: item.qInfo.qId,
-                title: String(item.qMeta?.title || item.qData?.title || ''),
-                published: item.qMeta?.published === true,
-            }))
-            .sort((a, b) => a.title.localeCompare(b.title));
+        return await readList(
+            app,
+            {
+                qInfo: { qType: 'BookmarkList' },
+                qBookmarkListDef: { qType: 'bookmark', qData: { title: '/qMetaDef/title' } },
+            },
+            (layout) =>
+                (layout?.qBookmarkList?.qItems || [])
+                    .filter((item) => typeof item?.qInfo?.qId === 'string')
+                    .map((item) => ({
+                        id: item.qInfo.qId,
+                        title: String(item.qMeta?.title || item.qData?.title || ''),
+                        published: item.qMeta?.published === true,
+                    }))
+                    .sort((a, b) => a.title.localeCompare(b.title))
+        );
     } catch (err) {
         logger.warn('Could not list the bookmarks in the app:', err);
         return null;

@@ -113,6 +113,31 @@ function assertWarned(pattern) {
  */
 const titles = () => runner.shown.map((entry) => entry.title ?? entry);
 
+/**
+ * How many session objects there are of each kind.
+ *
+ * @returns {object} The number by type.
+ */
+function objectCounts() {
+    const counts = {};
+    for (const type of app.objects.values()) counts[type] = (counts[type] ?? 0) + 1;
+    return counts;
+}
+
+/**
+ * Count the calls of a kind that something makes.
+ *
+ * @param {string} name - The call, as in `calls`.
+ * @param {() => Promise<unknown>} act - Does it.
+ * @returns {Promise<number>} How many.
+ */
+async function callsDuring(name, act) {
+    const countOf = () => app.calls.filter((call) => call === name).length;
+    const before = countOf();
+    await act();
+    return countOf() - before;
+}
+
 /** Select what the user has selected before the tour in many of the tests. */
 function selectAsUser() {
     app.user.select('Region', ['North', 'South']);
@@ -186,8 +211,8 @@ for (const [name, [action, after]] of Object.entries(ACTIONS)) {
         await settle();
         assert.deepEqual(app.selected(), USERS);
         assert.deepEqual(takeWarnings(), []);
-        assert.deepEqual([...app.objects.values()], [], 'no object is left behind');
-        assert.ok(!app.calls.includes('createSessionObject'), 'nothing has to be read');
+        assert.deepEqual(objectCounts(), { Reader: 2 }, 'only the kept objects are left');
+        assert.ok(!app.calls.includes('applyPatches'), 'nothing has to be read');
     });
 }
 
@@ -932,7 +957,7 @@ test('hidden, calculated and calendar fields come back too, with their locks', a
         assert.deepEqual(app.selected(), before);
         assert.deepEqual(takeWarnings(), []);
         // One for each calculated field stays, for the next put-back
-        assert.deepEqual([...app.objects.values()], ['CalculatedField', 'CalculatedField']);
+        assert.deepEqual(objectCounts(), { CalculatedField: 2, Reader: 2 });
     }
 });
 
@@ -1126,6 +1151,7 @@ test('closing the tour while a value is looked up leaves a selection in a chart 
 const SELECTION_READS = [
     'layout of app',
     'createSessionObject',
+    'applyPatches',
     'layout of CurrentSelections',
     'layout of FieldValues',
     'getListObjectData',
@@ -1160,13 +1186,20 @@ test('another value instead of one selected, with the count the same, is noticed
 test('selected values that are missing from an answer are asked for again', async () => {
     app.user.select('Region', ['North', 'South']);
     const { createSessionObject } = app;
+    let isMissing = true;
     app.createSessionObject = async (definition) => {
         const object = await createSessionObject(definition);
-        if (!definition.qListObjectDef) return object;
-        app.createSessionObject = createSessionObject;
-        return { ...object, getListObjectData: async () => [{ qMatrix: [] }] };
+        return {
+            ...object,
+            getListObjectData: async (...args) => {
+                if (!isMissing) return object.getListObjectData(...args);
+                isMissing = false;
+                return [{ qMatrix: [] }];
+            },
+        };
     };
     await startWith(clearAll);
+    assert.equal(isMissing, false);
     await close();
     assert.deepEqual(app.selected(), { Region: 'North, South' });
 });
@@ -1634,9 +1667,15 @@ test('a tour started right after another one waits, and notes what was there bef
     assert.deepEqual(takeWarnings(), []);
 });
 
-test('tours with random steps give back what each step had, and what the user had', async () => {
-    // The same numbers each time
-    let seed = 366;
+/**
+ * Take tours with random steps, and check that they give back what each step
+ * had, and what the user had.
+ *
+ * @param {number} seed - For the random numbers. The same one gives the same tours.
+ * @param {(app: object) => void} [prepare] - Does something with the app of each tour first.
+ * @returns {Promise<string[]>} What each tour changed, and logged.
+ */
+async function takeRandomTours(seed, prepare = () => {}) {
     const random = (n) => {
         seed = (seed * 1664525 + 1013904223) % 4294967296;
         return Math.floor((seed / 4294967296) * n);
@@ -1660,10 +1699,12 @@ test('tours with random steps give back what each step had, and what the user ha
             ['vMeasure', 'vYear', 'vTotal'].map((name) => [name, app.contentOf(name)])
         ),
     });
+    const traces = [];
     let changed = 0;
     for (let round = 0; round < 150; round++) {
         runner.reset();
         useApp();
+        prepare(app);
         app.saveBookmark('b1', { select: { Year: ['2026'] }, variables: { vMeasure: 'Margin' } });
         app.saveBookmark('b2', {
             select: { Region: ['South', 'East'], _Team: ['Red'] },
@@ -1695,6 +1736,10 @@ test('tours with random steps give back what each step had, and what the user ha
         await start(steps);
         const had = [look()];
         for (let move = 0; move < 8; move++) {
+            // The engine often drops a call that reads
+            if (random(3) === 0) {
+                app.fail(pick(['layout of CurrentSelections', 'getListObjectData', 'getField']));
+            }
             const at = had.length - 1;
             if (at > 0 && random(3) === 0) {
                 await runner.clickPrevious();
@@ -1708,9 +1753,21 @@ test('tours with random steps give back what each step had, and what the user ha
         if (JSON.stringify(look()) !== JSON.stringify(before)) changed += 1;
         await close();
         assert.deepEqual(look(), before, `round ${round}, ${JSON.stringify(steps)}`);
-        assert.ok(!takeWarnings().some((text) => text.includes('could not put back')));
+        const warnings = takeWarnings();
+        assert.ok(!warnings.some((text) => text.includes('could not put back')));
+        traces.push(JSON.stringify([titles(), app.changes, warnings]));
     }
     assert.ok(changed > 100, `${changed} tours changed something`);
+    return traces;
+}
+
+test('tours with random steps give back what each step had, and what the user had', async () => {
+    const traces = await takeRandomTours(366);
+    // They do the same if the engine lets no session object be used more than once
+    const without = await takeRandomTours(366, (one) =>
+        one.fail('applyPatches', { code: 5, times: Infinity })
+    );
+    assert.deepEqual(traces, without);
 });
 
 // ---------------------------------------------------------------------------
@@ -1947,7 +2004,6 @@ test('every type of action has a label, the fields it holds, and something that 
 test('fields are listed with those of a calendar, without hidden ones, in order', async () => {
     useApp({ tables: [{ b: ['x'], _Hidden: ['x'], a: ['x'], Day: ['x'] }] });
     assert.deepEqual(await runner.listFields(app), ['a', 'b', 'Day', 'Day.autoCalendar.Year']);
-    assert.equal(app.objects.size, 0);
 });
 
 test('bookmarks are listed by title, with whether they are published', async () => {
@@ -1959,7 +2015,6 @@ test('bookmarks are listed by title, with whether they are published', async () 
         { id: 'b2', title: 'East', published: true },
         { id: 'b1', title: 'West', published: false },
     ]);
-    assert.equal(app.objects.size, 0);
     assert.deepEqual(await runner.listBookmarks(selectionApp()), []);
 });
 
@@ -1972,13 +2027,19 @@ test('a list is asked for again if the engine drops its session object or its la
     ]) {
         const names = await list(app);
         assert.ok(names.length > 0, layout);
-        for (const dropped of ['createSessionObject', layout]) {
+        for (const dropped of ['createSessionObject', 'applyPatches', layout]) {
+            // Another app has no object yet
+            if (dropped === 'createSessionObject') {
+                useApp();
+                app.saveBookmark('b1', { title: 'West' });
+            }
             app.fail(dropped, { times: 2 });
             assert.deepEqual(await list(app), names, `${layout}: ${dropped}`);
             assert.deepEqual(app.unmet(), [], `${layout}: ${dropped} is called`);
         }
     }
-    assert.equal(app.objects.size, 0);
+    await settle();
+    assert.deepEqual(objectCounts(), { Reader: 1 });
     assert.deepEqual(takeWarnings(), []);
 });
 
@@ -2098,19 +2159,261 @@ test('the code of an error is found in each form', () => {
     assert.equal(runner.isNotFound({ error: { code: -2 } }), true);
 });
 
-test('a session object is removed again, also if asking it fails or removing it does', async () => {
-    const definition = { qInfo: { qType: 'CurrentSelections' }, qSelectionObjectDef: {} };
-    const ask = (answer) => runner.askSessionObject(app, definition, answer);
-    assert.equal(await ask(async () => 'answer'), 'answer');
-    assert.equal(app.objects.size, 0);
-    await assert.rejects(
-        ask(async () => {
-            throw new Error('no answer');
-        }),
-        /no answer/
+// ---------------------------------------------------------------------------
+// The session objects that are kept to ask things through
+// ---------------------------------------------------------------------------
+
+/** The definition of an object that gives the selections bar. */
+const BAR = { qInfo: { qType: 'CurrentSelections' }, qSelectionObjectDef: { qStateName: '$' } };
+
+/**
+ * The definition of an object that lists a field's values.
+ *
+ * @param {string} field - The field.
+ * @returns {object} The definition.
+ */
+const listOf = (field) => ({
+    qInfo: { qType: 'FieldValues' },
+    qListObjectDef: { qDef: { qFieldDefs: [`[${field}]`] } },
+});
+
+/**
+ * Ask something through a session object.
+ *
+ * @param {object} definition - Its definition.
+ * @param {(object: object) => Promise<unknown>} [question] - What is asked. What is in the layout,
+ *   when left out.
+ * @returns {Promise<unknown>} The answer.
+ */
+const ask = (
+    definition,
+    question = async (object) => Object.keys(await object.getLayout()).join()
+) => runner.askSessionObject(app, definition, question);
+
+/** A question that never gets an answer. */
+const unansweredQuestion = () => new Promise(() => {});
+
+test('the first action of a session makes two session objects, and no later one makes any', async () => {
+    selectAsUser();
+    app.saveBookmark('b1', { select: { Year: ['2024'] } });
+    const actions = Object.values(ACTIONS).map(([action]) => action);
+    for (const [index, action] of [...actions, ...actions].entries()) {
+        runner.reset();
+        const made = await callsDuring('createSessionObject', async () => {
+            await startWith(action);
+            await close();
+        });
+        assert.equal(made, index === 0 ? 2 : 0, `${index} ${action.type}`);
+        assert.deepEqual(app.selected(), USERS);
+    }
+    assert.deepEqual(objectCounts(), { Reader: 2 });
+    assert.deepEqual(takeWarnings(), []);
+});
+
+test('one that is used again has nothing left of what it was', async () => {
+    for (let round = 0; round < 3; round++) {
+        assert.equal(await ask(BAR), 'qSelectionObject');
+        assert.equal(await ask(listOf('Product')), 'qListObject');
+        await ask(listOf('Product'), (object) =>
+            object.searchListObjectFor('/qListObjectDef', 'H*')
+        );
+        const size = await ask(
+            listOf('Product'),
+            async (object) => (await object.getLayout()).qListObject.qSize.qcy
+        );
+        assert.equal(size, 4, 'the search is gone');
+    }
+    assert.deepEqual(objectCounts(), { Reader: 2 });
+});
+
+test('one is not used again before the engine has emptied it, and the answer does not wait for that', async () => {
+    await ask(BAR);
+    await settle();
+    const emptying = app.holdAnswers('clearSoftPatches');
+    assert.equal(await ask(BAR), 'qSelectionObject');
+    await emptying.called();
+    // The engine can do two calls that are sent together in the wrong order
+    const made = await callsDuring('createSessionObject', () => ask(listOf('Product')));
+    assert.equal(made, 1);
+    emptying.release();
+    await settle();
+    assert.equal(await ask(listOf('Region')), 'qListObject');
+    await settle();
+    assert.deepEqual(objectCounts(), { Reader: 2 });
+});
+
+test('questions asked at the same time get an object each, two at a time and in order', async () => {
+    const users = new Map();
+    const order = [];
+    await Promise.all(
+        ['a', 'b', 'c', 'd', 'e'].map((name) =>
+            ask(BAR, async (object) => {
+                order.push(name);
+                users.set(object.id, (users.get(object.id) ?? 0) + 1);
+                assert.equal(users.get(object.id), 1, `${object.id} is used by one at a time`);
+                assert.ok([...users.values()].filter((count) => count > 0).length <= 2);
+                await settle();
+                users.set(object.id, 0);
+            })
+        )
     );
+    assert.deepEqual(order, ['a', 'b', 'c', 'd', 'e']);
+    await settle();
+    assert.deepEqual(objectCounts(), { Reader: 2 });
+});
+
+test('a question that is never answered keeps others waiting for a second at most', async () => {
+    await withFakeTimers(async () => {
+        ask(BAR, unansweredQuestion);
+        ask(BAR, unansweredQuestion);
+        let answer = null;
+        const asking = ask(BAR).then((text) => (answer = text));
+        mock.timers.tick(runner.TURN_MS - 1);
+        await settle();
+        assert.equal(answer, null);
+        mock.timers.tick(1);
+        await asking;
+        assert.equal(answer, 'qSelectionObject');
+        // Nor do those after it have to wait
+        assert.equal(await ask(listOf('Region')), 'qListObject');
+    });
+});
+
+test('so does an object that is never made, defined or emptied', async () => {
+    for (const name of ['createSessionObject', 'applyPatches', 'clearSoftPatches']) {
+        useApp();
+        await withFakeTimers(async () => {
+            const never = app.holdAnswers(name);
+            const first = [ask(BAR), ask(BAR)];
+            await settle();
+            never.stop();
+            const asking = ask(listOf('Region'));
+            await settle();
+            mock.timers.tick(runner.TURN_MS);
+            assert.equal(await asking, 'qListObject', name);
+            if (name === 'clearSoftPatches') await Promise.all(first);
+        });
+    }
+});
+
+test('an answer that takes longer is still given, and its object is then removed', async () => {
+    await withFakeTimers(async () => {
+        let give;
+        const slow = ask(BAR, () => new Promise((resolve) => (give = resolve)));
+        await settle();
+        mock.timers.tick(runner.TURN_MS);
+        await ask(BAR);
+        await ask(BAR);
+        await settle();
+        const before = app.objects.size;
+        give('late');
+        assert.equal(await slow, 'late');
+        await settle();
+        assert.equal(app.objects.size, before - 1);
+        assert.ok(app.objects.size <= 2);
+    });
+});
+
+test('an object is not used again after a failure, whichever call failed', async () => {
+    const failing = async () => {
+        throw new Error('no answer');
+    };
+    await ask(BAR);
+    await settle();
+    const [kept] = app.objects.keys();
+    await assert.rejects(ask(BAR, failing), /no answer/);
+    await settle();
     assert.equal(app.objects.size, 0);
 
+    await ask(BAR);
+    await settle();
+    const [next] = app.objects.keys();
+    assert.notEqual(next, kept);
+    app.fail('clearSoftPatches');
+    assert.equal(await ask(BAR), 'qSelectionObject');
+    await settle();
+    assert.equal(app.objects.size, 0, 'it could not be emptied');
+
+    // Of an object that is gone, such as after a new session, the engine can
+    // say what means for a field or a bookmark that another try is useless
+    for (const code of [2, 5, 15, -32602]) {
+        await ask(BAR);
+        await settle();
+        app.fail('applyPatches', { code });
+        assert.equal(await runner.withRetries(() => ask(BAR)), 'qSelectionObject', `${code}`);
+        await settle();
+        assert.deepEqual(objectCounts(), { Reader: 1 });
+    }
+});
+
+test('if the engine refuses to define one, each question gets an object of its own', async () => {
+    selectAsUser();
+    app.fail('applyPatches', { code: 5, times: Infinity });
+    const tries = await callsDuring('applyPatches', async () => {
+        await startWith(selectValues('Region', 'West'), clearAll);
+        assert.deepEqual(app.selected(), {});
+        await close();
+    });
+    assert.equal(tries, 1, 'it is not tried again after the first refusal');
+    assert.deepEqual(app.selected(), USERS);
+    assert.deepEqual(objectCounts(), {}, 'and they are all removed');
+    assert.deepEqual(takeWarnings(), []);
+});
+
+test('after a refusal, questions do not wait for each other', async () => {
+    app.fail('applyPatches', { code: 5, times: Infinity });
+    // Those that waited for their turn find out from the first ones
+    const tries = await callsDuring('applyPatches', () =>
+        Promise.all([1, 2, 3, 4, 5].map(() => ask(BAR)))
+    );
+    assert.equal(tries, 2);
+    await withFakeTimers(async () => {
+        ask(BAR, unansweredQuestion);
+        ask(BAR, unansweredQuestion);
+        assert.equal(await ask(BAR), 'qSelectionObject');
+    });
+});
+
+test('a selections bar that is missing from an answer does not count as an empty one', async () => {
+    for (const times of [1, 2, 4]) {
+        runner.reset();
+        useApp();
+        selectAsUser();
+        const { createSessionObject } = app;
+        let missing = times;
+        app.createSessionObject = async (definition) => {
+            const object = await createSessionObject(definition);
+            return { ...object, getLayout: async () => (missing-- > 0 ? {} : object.getLayout()) };
+        };
+        await startWith(clearAll);
+        assert.ok(missing < 0);
+        assert.deepEqual(app.selected(), {});
+        await close();
+        assert.deepEqual(app.selected(), USERS, `${times} missing`);
+    }
+});
+
+test('a dropped definition is no refusal', async () => {
+    app.fail('applyPatches');
+    assert.equal(await runner.withRetries(() => ask(BAR)), 'qSelectionObject');
+    await settle();
+    assert.equal(await callsDuring('createSessionObject', () => ask(BAR)), 0);
+});
+
+test('objects are kept for each app on its own', async () => {
+    await ask(BAR);
+    const first = app;
+    useApp();
+    await ask(BAR);
+    await settle();
+    assert.equal(first.objects.size, 1);
+    assert.equal(app.objects.size, 1);
+});
+
+test('nothing waits for an object to be removed, and a failure to do so stops nothing', async () => {
+    const failing = async () => {
+        throw new Error('no answer');
+    };
     for (const destroy of [
         async () => {
             throw new Error('gone');
@@ -2118,11 +2421,23 @@ test('a session object is removed again, also if asking it fails or removing it 
         () => {
             throw new Error('gone');
         },
-        // Nothing waits for it
         () => new Promise(() => {}),
     ]) {
         app.destroySessionObject = destroy;
-        assert.equal(await ask(async () => 'answer'), 'answer');
+        await assert.rejects(ask(BAR, failing), /no answer/);
+        assert.equal(await ask(BAR), 'qSelectionObject');
     }
     await settle();
+});
+
+test('the lists for the editor are not changed by the next use of their object', async () => {
+    app.saveBookmark('b1', { title: 'West' });
+    const bookmarks = await runner.listBookmarks(app);
+    const fields = await runner.listFields(app);
+    const copy = JSON.stringify([bookmarks, fields]);
+    for (let round = 0; round < 3; round++) {
+        await runner.listVariables(app);
+        await runner.selectedFields(app);
+    }
+    assert.equal(JSON.stringify([bookmarks, fields]), copy);
 });

@@ -102,8 +102,9 @@ const readBar = (app, state) =>
             { qInfo: { qType: 'CurrentSelections' }, qSelectionObjectDef: { qStateName: state } },
             async (object) => {
                 const layout = await object.getLayout();
-                // Taken out of the layout now: the Sense client can update that later
-                return (layout.qSelectionObject?.qSelections ?? []).map((item) => {
+                // There is always a list, empty if nothing is selected. Without one, this
+                // fails and is tried again, rather than say that nothing is
+                return layout.qSelectionObject.qSelections.map((item) => {
                     const counts = item.qStateCounts;
                     return {
                         state,

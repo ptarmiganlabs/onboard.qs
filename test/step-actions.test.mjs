@@ -898,35 +898,45 @@ test('the property panel sums up a step in plain text', () => {
     assert.ok(summary({ actions: [set('vYear', 'x'.repeat(5000))] }).length < 120);
 });
 
-test("the app's variables are listed through a session object, which is removed again", async () => {
+test("the app's variables are listed in order, without those that have no name", async () => {
     const removed = [];
-    app.createSessionObject = async (definition) => {
-        assert.deepEqual(definition.qVariableListDef, { qType: 'variable' });
-        return {
-            id: 'list1',
-            getLayout: async () => ({
-                qVariableList: {
-                    qItems: [{ qName: 'vYear' }, { qName: 'vMeasure' }, {}, { qName: 'vYear' }],
-                },
-            }),
-        };
-    };
+    app.createSessionObject = async () => ({
+        id: 'list1',
+        applyPatches: async ([{ qPath, qValue }]) => {
+            assert.equal(qPath, '/qVariableListDef');
+            assert.deepEqual(JSON.parse(qValue), { qType: 'variable' });
+        },
+        clearSoftPatches: async () => {},
+        getLayout: async () => ({
+            qVariableList: {
+                qItems: [{ qName: 'vYear' }, { qName: 'vMeasure' }, {}, { qName: 'vYear' }],
+            },
+        }),
+    });
     app.destroySessionObject = async (id) => {
         removed.push(id);
         throw new Error('already gone');
     };
     assert.deepEqual(await runner.listVariables(app), ['vMeasure', 'vYear']);
-    assert.deepEqual(removed, ['list1']);
-
-    // Also when the list can't be read
-    app.createSessionObject = async () => ({
-        id: 'list2',
-        getLayout: async () => {
-            throw new Error('engine gone');
-        },
-    });
-    assert.deepEqual(await runner.listVariables(app), []);
-    // It is asked for again a few times, and each object made for that is removed
-    assert.deepEqual(new Set(removed), new Set(['list1', 'list2']));
     assert.deepEqual(await runner.listVariables(undefined), []);
+    assert.deepEqual(removed, []);
+});
+
+test('if they cannot be read there are none, and each object made for that is removed', async () => {
+    const made = [];
+    const removed = [];
+    app.createSessionObject = async () => {
+        made.push(made.length);
+        return {
+            id: made.at(-1),
+            applyPatches: async () => {},
+            getLayout: async () => {
+                throw new Error('engine gone');
+            },
+        };
+    };
+    app.destroySessionObject = async (id) => removed.push(id);
+    assert.deepEqual(await runner.listVariables(app), []);
+    assert.equal(made.length, 5);
+    assert.deepEqual(removed, made);
 });
