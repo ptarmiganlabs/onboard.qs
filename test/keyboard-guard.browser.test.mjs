@@ -40,6 +40,7 @@ before(async () => {
         stdin: {
             contents: [
                 `export { openTourEditor } from ${source('ui', 'tour-editor.js')};`,
+                `export { holdKeys } from ${source('ui', 'keyboard-guard.js')};`,
                 `export { openMarkdownEditorDialog } from ${source('ui', 'markdown-editor-dialog.js')};`,
             ].join('\n'),
             resolveDir: root,
@@ -97,33 +98,45 @@ async function openSheet() {
  * Open the tour editor over the sheet, with a tour of three steps and another.
  *
  * @param {object} [layout] - Properties to add to the object's.
+ * @param {object[]} [actions] - Actions of the first step. The app never answers them.
  * @returns {Promise<void>} Resolves once the editor is open.
  */
-async function openEditor(layout = {}) {
+async function openEditor(layout = {}, actions) {
     await openSheet();
-    await page.evaluate(async (layout) => {
-        const steps = ['A', 'B', 'C'].map((popoverTitle) => ({
-            selectorType: 'none',
-            popoverTitle,
-        }));
-        const read = async () => ({
-            tours: [
-                { tourId: 't1', tourName: 'First', steps },
-                { tourId: 't2', tourName: 'Second', steps: [] },
-            ],
-            ...layout,
-        });
-        await window.onboard.openTourEditor({
-            layout: await read(),
-            model: {
-                getProperties: read,
-                getEffectiveProperties: read,
-                setProperties: async () => {},
-            },
-            app: {},
-            sheetObjects: [],
-        });
-    }, layout);
+    await page.evaluate(
+        async (layout, actions) => {
+            const steps = ['A', 'B', 'C'].map((popoverTitle) => ({
+                selectorType: 'none',
+                popoverTitle,
+            }));
+            if (actions) steps[0].actions = actions;
+            const read = async () => ({
+                tours: [
+                    { tourId: 't1', tourName: 'First', steps },
+                    { tourId: 't2', tourName: 'Second', steps: [] },
+                ],
+                ...layout,
+            });
+            await window.onboard.openTourEditor({
+                layout: await read(),
+                model: {
+                    getProperties: read,
+                    getEffectiveProperties: read,
+                    // Takes as long as a test wants it to
+                    setProperties: () => window.beforeSave,
+                },
+                app: {
+                    getVariableByName: () => {
+                        window.asked = true;
+                        return new Promise(() => {});
+                    },
+                },
+                sheetObjects: [],
+            });
+        },
+        layout,
+        actions
+    );
 }
 
 /**
@@ -675,28 +688,171 @@ test('an editor taken off the page by something else gives the keys back', async
     assert.deepEqual(await listeners(), before);
 });
 
-test('an editor that cannot be drawn gives the page back', async (t) => {
+test('an editor that fails to open, early or late, gives the page back', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    for (const late of [false, true]) {
+        await openSheet();
+        const before = await listeners();
+        const failed = await page.evaluate(async (late) => {
+            // The last thing it does, when it opens at a step's actions
+            Element.prototype.scrollIntoView = () => {
+                throw new Error('no scrolling');
+            };
+            const step = late ? { selectorType: 'none' } : null;
+            try {
+                await window.onboard.openTourEditor({
+                    layout: { tours: [{ tourId: 't', tourName: 'T', steps: [step] }] },
+                    model: { getProperties: async () => ({}) },
+                    app: {},
+                    sheetObjects: [],
+                    actionsOf: late ? { tourIndex: 0, stepIndex: 0 } : null,
+                });
+                return 'opened';
+            } catch (err) {
+                return err.message;
+            }
+        }, late);
+        assert.match(failed, late ? /no scrolling/ : /null/);
+        assert.equal(await state(), 'closed');
+        assert.equal(await hasFocus('#object'), true);
+        assert.deepEqual(await listeners(), before);
+        await page.close();
+    }
+    page = null;
+});
+
+test('a dialog that goes together with the editor leaves no hold on the keys', async (t) => {
     if (unavailable) return t.skip(unavailable);
     await openSheet();
     const before = await listeners();
-    const failed = await page.evaluate(async () => {
-        const layout = { tours: [{ tourId: 't', tourName: 'T', steps: [null] }] };
-        try {
-            await window.onboard.openTourEditor({
-                layout,
-                model: { getProperties: async () => ({}) },
-                app: {},
-                sheetObjects: [],
+    await page.close();
+
+    // Save is still running when Export opens its dialog
+    await openEditor();
+    await page.evaluate(() => {
+        window.beforeSave = new Promise((resolve) => {
+            window.finishSave = resolve;
+        });
+    });
+    await page.click('.onboard-qs-editor__save');
+    await page.click(EXPORT);
+    assert.deepEqual(await pressHarmfulKeys(), []);
+    await page.evaluate(() => window.finishSave());
+    await page.waitForFunction(() => !document.getElementById('onboard-qs-editor-overlay'));
+    assert.deepEqual(await listeners(), before);
+    assert.equal(await hasFocus('#object'), true);
+    await page.keyboard.press('Delete');
+    assert.deepEqual(await page.evaluate(() => window.heard), ['keydown Delete', 'keyup Delete']);
+    await page.close();
+
+    // The editor is closed while the user is choosing the file to import
+    await openEditor();
+    const folder = await mkdtemp(path.join(tmpdir(), 'onboard-qs-'));
+    try {
+        const file = path.join(folder, 'tours.json');
+        await writeFile(file, '{"version":1,"tours":[{"tourId":"x","tourName":"X","steps":[]}]}');
+        const [chooser] = await Promise.all([
+            page.waitForFileChooser(),
+            page.click('.onboard-qs-editor__import'),
+        ]);
+        await page.evaluate(() => {
+            window.importRead = new Promise((resolve) => {
+                const append = Element.prototype.appendChild;
+                Element.prototype.appendChild = function (child) {
+                    if (child.className === 'onboard-qs-import-dialog-overlay') setTimeout(resolve);
+                    return append.call(this, child);
+                };
             });
-            return false;
-        } catch {
-            return true;
+        });
+        await page.click('.onboard-qs-editor__cancel');
+        assert.equal(await state(), 'closed');
+        await chooser.accept([file]);
+        await page.evaluate(() => window.importRead);
+    } finally {
+        await rm(folder, { recursive: true });
+    }
+    assert.deepEqual(await listeners(), before);
+    await page.keyboard.press('Delete');
+    assert.deepEqual(await page.evaluate(() => window.heard), ['keydown Delete', 'keyup Delete']);
+});
+
+test('dialogs can let go in any order, and more than once', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openSheet();
+    const before = await listeners();
+    await page.evaluate(() => {
+        window.escaped = [];
+        window.release = {};
+        for (const name of ['one', 'two', 'three']) {
+            const dialog = document.createElement('div');
+            dialog.id = name;
+            document.body.append(dialog);
+            window.release[name] = window.onboard.holdKeys(dialog, {
+                onEscape: () => {
+                    window.escaped.push(name);
+                },
+            });
+            dialog.focus();
         }
     });
-    assert.equal(failed, true);
+    const release = (name) => page.evaluate((name) => window.release[name](), name);
+    await release('one');
+    await release('one');
+    assert.equal(await hasFocus('#three'), true);
+    await page.keyboard.press('Escape');
+    await release('three');
+    await release('one');
+    assert.equal(await hasFocus('#two'), true);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await page.evaluate(() => window.escaped), ['three', 'two']);
+    assert.deepEqual(await pressHarmfulKeys(), []);
+    await release('two');
+    await release('three');
+    assert.deepEqual(await listeners(), before);
+    await page.keyboard.press('Delete');
+    assert.deepEqual(await page.evaluate(() => window.heard), ['keydown Delete', 'keyup Delete']);
+});
+
+test('the keys are held from the click on Preview, while the actions of the step still run', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor({}, [{ type: 'setVariable', variable: 'vSlow', value: '1' }]);
+    await page.click(STEP(0));
+    await page.click(PREVIEW);
+    await page.waitForFunction(() => window.asked);
+    assert.equal(await page.$('.driver-popover'), null);
+    for (const key of ['Tab', 'Enter', 'Space']) await page.keyboard.press(key);
+    assert.deepEqual(await pressHarmfulKeys(), []);
+    assert.equal(await page.evaluate(() => window.objectClicks), 0);
+    assert.equal(await page.$eval(OVERLAY, (overlay) => overlay.style.display), 'none');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$eval(OVERLAY, (overlay) => overlay.style.display), '');
+    assert.equal(await state(), 'open');
+    assert.equal(await hasFocus(PREVIEW), true);
+});
+
+test('the focus scrolls neither the page nor the step list', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    await openEditor();
+    await page.evaluate(() => {
+        // The object that gets the focus back is far up the page
+        document.body.style.height = '5000px';
+        window.scrollTo(0, 3000);
+    });
+    const list = '.onboard-qs-editor__panel--steps .onboard-qs-editor__panel-content';
+    for (let i = 0; i < 30; i += 1) await page.click('.onboard-qs-editor__add-step');
+    // The step is out of view then, and the field that is drawn again gets the focus
+    await page.$eval(list, (list) => {
+        list.scrollTop = 200;
+    });
+    await page.focus('.onboard-qs-editor__step-selector-type');
+    await page.select('.onboard-qs-editor__step-selector-type', 'none');
+    assert.equal(await hasFocus('.onboard-qs-editor__step-selector-type'), true);
+    assert.equal(await page.$eval(list, (list) => list.scrollTop), 200);
+    await page.keyboard.press('Escape');
+    await page.click('.oqs-confirm-discard-btn--discard');
     assert.equal(await state(), 'closed');
     assert.equal(await hasFocus('#object'), true);
-    assert.deepEqual(await listeners(), before);
+    assert.equal(await page.evaluate(() => window.scrollY), 3000);
 });
 
 test('Esc that ends an input method’s text closes nothing', async (t) => {

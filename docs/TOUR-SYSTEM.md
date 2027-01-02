@@ -654,7 +654,7 @@ It listens on the `window` in the capture phase for `keydown`, `keypress`, `keyu
 
 When the last dialog closes, the listeners go. A key that is still down then is kept from Sense until it is released, or a held Enter on **Cancel** would open the editor again.
 
-The focus is on the editor itself when it opens, not on a control, so a key meant for something else does nothing. `render()` draws the panels again, and gives the focus to the same control as before, or to the moved step's button. If that is disabled now, or after a delete, the editor itself gets it. When a dialog or the editor closes, the focus goes back to where it was. A new dialog needs a call to `holdKeys()` before it takes the focus. Take it off the page before letting go of the keys.
+The focus is on the editor itself when it opens, not on a control, so a key meant for something else does nothing. `render()` draws the panels again, and gives the focus to the same control as before, or to the moved step's button. If that is disabled now, or after a delete, the editor itself gets it. When a dialog or the editor closes, the focus goes back to where it was. A new dialog needs a call to `holdKeys()` before it takes the focus. Take it off the page before letting go of the keys. A dialog that goes without doing so, as the export dialog does when the editor around it closes after a slow save, loses the keys at the next event. Sense is never left without them.
 
 ### Object picker
 

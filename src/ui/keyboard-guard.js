@@ -25,9 +25,8 @@ const TABBABLE =
  * @typedef {object} Holder
  * @property {() => Element|null} root - Gives the element that the keys are for.
  * @property {() => boolean|void} onEscape - Called when Esc is pressed.
- * @property {AbortSignal} signal - Aborted when it lets go of the keys.
  * @property {() => boolean} isGone - Tells whether it was taken off the page without letting go.
- * @property {() => void} release - Lets go of the keys.
+ * @property {AbortController} controller - Aborted when it no longer holds the keys.
  */
 
 /**
@@ -151,21 +150,36 @@ function passEscape() {
 }
 
 /**
+ * Take a holder out, wherever it is among them, and those that are gone from
+ * the page. A dialog can go together with the one it is in, and nobody tells
+ * it then. The page must not be left without keys for that.
+ *
+ * @param {Holder} [holder] - The holder that lets go, if one does.
+ */
+function dropHolders(holder) {
+    if (holders.length === 0) return;
+    for (const other of [...holders]) {
+        if (other !== holder && !other.isGone()) continue;
+        other.controller.abort();
+        holders.splice(holders.indexOf(other), 1);
+    }
+    if (holders.length === 0) giveKeysBack();
+}
+
+/**
  * Give an event to the last holder, and keep it from the page.
  *
  * @param {KeyboardEvent|ClipboardEvent} e - The event.
  */
 function onKeyEvent(e) {
-    // If something else took a dialog off the page, the page must not be left
-    // without keys
-    holders.filter((holder) => holder.isGone()).forEach((holder) => holder.release());
+    dropHolders();
     if (holders.length === 0) return;
 
     if (e.type === 'keydown') heldKey = e.code;
     // On a Mac, no key pressed together with Cmd tells of its release
     else if (e.type === 'keyup' && (e.code === heldKey || e.key === 'Meta')) heldKey = null;
 
-    const { root: getRoot, signal } = holders.at(-1);
+    const { root: getRoot, controller } = holders.at(-1);
     const root = getRoot();
     // Code can send a key to the window itself
     const target = e.target instanceof Element ? e.target : document.body;
@@ -181,7 +195,7 @@ function onKeyEvent(e) {
     }
     if (isInside) {
         // On to the field that has the focus, and no further than the root
-        root.addEventListener(e.type, stopHere, { signal });
+        root.addEventListener(e.type, stopHere, { signal: controller.signal });
         // A held Enter clicks a button once, not for each repeat
         if (e.repeat && e.key === 'Enter' && target.closest('button')) e.preventDefault();
         if (e.type === 'keydown' && e.key === 'Tab' && !isBrowserShortcut(e)) {
@@ -260,10 +274,11 @@ function giveKeysBack() {
  * Dialogs can open on top of each other. The last one has the keys.
  *
  * It doesn't put the focus in the dialog. When the dialog closes, take it off
- * the page before letting go: the focus then goes back to where it was.
+ * the page before letting go: the focus then goes back to where it was. A
+ * dialog that goes without letting go loses the keys at the next event.
  *
- * @param {HTMLElement|(() => Element|null)} root - The dialog, or a function that finds it, for one
- *   that isn't on the page yet.
+ * @param {HTMLElement|(() => Element|null)} root - The dialog, which has to be on the page already,
+ *   or a function that finds it, for one that comes later.
  * @param {object} options - Options.
  * @param {() => boolean|void} options.onEscape - Called when Esc is pressed. Not for the repeats of a
  *   held key. Returns false to leave it to the dialog below.
@@ -272,20 +287,18 @@ function giveKeysBack() {
  */
 export function holdKeys(root, { onEscape }) {
     const focusedBefore = document.activeElement;
-    const controller = new AbortController();
     const isElement = typeof root !== 'function';
     /** @type {Holder} */
     const holder = {
         root: isElement ? () => root : root,
         onEscape,
-        signal: controller.signal,
+        controller: new AbortController(),
         /**
          * Tell whether the dialog was taken off the page.
          *
          * @returns {boolean} True if it was.
          */
         isGone: () => isElement && !root.isConnected,
-        release,
     };
     // A click on its empty space then puts the focus on the dialog, not on the page
     if (isElement && !root.hasAttribute('tabindex')) root.tabIndex = -1;
@@ -305,15 +318,12 @@ export function holdKeys(root, { onEscape }) {
         });
     }
     holders.push(holder);
+    // The editor can be closed while it waits for the file to import
+    dropHolders();
 
-    /**
-     * Let go of the keys, and put the focus back where it was.
-     */
-    function release() {
-        if (controller.signal.aborted) return;
-        controller.abort();
-        holders.splice(holders.indexOf(holder), 1);
-        if (holders.length === 0) giveKeysBack();
+    return () => {
+        if (holder.controller.signal.aborted) return;
+        dropHolders(holder);
 
         const below = holders.at(-1)?.root();
         if (!below) {
@@ -324,7 +334,5 @@ export function holdKeys(root, { onEscape }) {
         // Leave the focus alone if it is in the dialog below
         if (below.contains(document.activeElement)) return;
         if (!below.contains(focusedBefore) || !focusOn(focusedBefore)) focusOn(below);
-    }
-
-    return release;
+    };
 }

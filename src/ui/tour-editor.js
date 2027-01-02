@@ -160,12 +160,65 @@ export async function openTourEditorFor({ app, model, layout, actionsOf }) {
  *   actions the editor opens at. Without it, or when there is no such step, it opens at the first tour.
  * @param {() => void} [params.onClose] - Called when modal is closed.
  */
-export async function openTourEditor({ layout, model, app, sheetObjects, actionsOf, onClose }) {
+export async function openTourEditor(params) {
     // Prevent multiple modals
     if (document.getElementById('onboard-qs-editor-overlay')) {
         return;
     }
 
+    // Create the overlay element and append immediately so the duplicate-open
+    // guard works even while the tours are still being read.
+    const overlay = document.createElement('div');
+    overlay.id = 'onboard-qs-editor-overlay';
+    overlay.className = 'onboard-qs-editor-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'onboard-qs-editor-title');
+    document.body.appendChild(overlay);
+
+    // From here on, no key reaches Qlik Sense: Delete would remove the object
+    // from the sheet (#415). The focus is on the editor itself and not on a
+    // control, so a key that was meant for something else does nothing.
+    let close = null;
+    const releaseKeys = holdKeys(overlay, {
+        /** Close the editor, once it is drawn. */
+        onEscape: () => {
+            close?.();
+        },
+    });
+    overlay.focus({ preventScroll: true });
+
+    try {
+        close = await drawTourEditor(overlay, releaseKeys, params);
+    } catch (err) {
+        // What is left of it would cover the page and keep its keys
+        overlay.remove();
+        releaseKeys();
+        throw err;
+    }
+}
+
+/**
+ * Draw the tour editor in its overlay, and make it work.
+ *
+ * @param {HTMLElement} overlay - The editor overlay element, on the page and empty.
+ * @param {() => void} releaseKeys - Lets go of the keys that the editor holds.
+ * @param {object} params - The parameters of openTourEditor().
+ * @param {object} params.layout - Current extension layout.
+ * @param {object} params.model - Enigma model of the object.
+ * @param {object} params.app - Enigma app.
+ * @param {Array<{id: string, title: string, type: string}>} params.sheetObjects - Available objects.
+ * @param {{tourIndex: number, stepIndex: number}|null} [params.actionsOf] - Position of a step whose
+ *   actions the editor opens at.
+ * @param {() => void} [params.onClose] - Called when the editor is closed.
+ *
+ * @returns {Promise<() => void>} Closes the editor, and asks first if there are unsaved changes.
+ */
+async function drawTourEditor(
+    overlay,
+    releaseKeys,
+    { layout, model, app, sheetObjects, actionsOf, onClose }
+) {
     // Deep clone tours to work with
     let tours = JSON.parse(JSON.stringify(layout.tours || []));
     let selectedTourIndex = tours.length > 0 ? 0 : -1;
@@ -180,29 +233,6 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
     const objectId = layout.qInfo?.qId;
     // Any step's own state can then change the sheet (#365)
     const publishes = publishesTourState(app, objectId, layout.tourState);
-
-    // Create the overlay element and append immediately so the duplicate-open
-    // guard works even while we await getProperties() below.
-    const overlay = document.createElement('div');
-    overlay.id = 'onboard-qs-editor-overlay';
-    overlay.className = 'onboard-qs-editor-overlay';
-    overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-labelledby', 'onboard-qs-editor-title');
-    document.body.appendChild(overlay);
-
-    // From here on, no key reaches Qlik Sense: Delete would remove the object
-    // from the sheet (#415). The focus is on the editor itself and not on a
-    // control, so a key that was meant for something else does nothing.
-    /** What Esc does: nothing until the editor is drawn. */
-    let closeWithEsc = () => {};
-    const releaseKeys = holdKeys(overlay, {
-        /** Close the editor. */
-        onEscape: () => {
-            closeWithEsc();
-        },
-    });
-    overlay.focus({ preventScroll: true });
 
     // A linked copy of a master item shows the master's tours. Its own
     // properties have none, and setProperties() on it changes nothing it
@@ -236,22 +266,15 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
     // Capture a serialised baseline so we can detect unsaved changes later.
     const toursBaseline = JSON.stringify(tours);
 
-    try {
-        overlay.innerHTML = buildEditorHTML(
-            tours,
-            sheetObjects,
-            selectedTourIndex,
-            selectedStepIndex,
-            readOnly,
-            formulasRead,
-            publishes
-        );
-    } catch (err) {
-        // An empty overlay would cover the page and keep its keys
-        overlay.remove();
-        releaseKeys();
-        throw err;
-    }
+    overlay.innerHTML = buildEditorHTML(
+        tours,
+        sheetObjects,
+        selectedTourIndex,
+        selectedStepIndex,
+        readOnly,
+        formulasRead,
+        publishes
+    );
 
     // Nothing can be chosen in a linked copy, so its app isn't asked for anything
     const appLists = readOnly ? null : createAppLists(app, overlay);
@@ -1007,11 +1030,6 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
         }
     });
 
-    /** Esc closes the editor, and asks first if there are unsaved changes. */
-    closeWithEsc = () => {
-        guardedClose();
-    };
-
     // Attach initial inner listeners
     attachInnerListeners();
     lockIfReadOnly();
@@ -1036,6 +1054,8 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
         releaseKeys();
         if (onClose) onClose();
     }
+
+    return guardedClose;
 }
 
 /**
