@@ -36,6 +36,7 @@ graph TD
             WR[ui/widget-renderer.js<br/>Analysis Mode Widget]
             TBI[ui/toolbar-injector.js<br/>Toolbar Button]
             TE[ui/tour-editor.js<br/>Edit Mode Modal Editor]
+            SD[ui/step-drag.js<br/>Dragging of Steps]
             MED[ui/markdown-editor-dialog.js<br/>Markdown Editor Dialog]
             MT[ui/markdown-toolbar.js<br/>Write / Preview Editor]
             CD[ui/confirm-discard.js<br/>Unsaved-Changes Dialog]
@@ -102,6 +103,7 @@ graph TD
     TE --> TI
     TE --> MT
     TE --> CD
+    TE --> SD
     MED --> MT
     MED --> CD
     TR --> TB
@@ -152,6 +154,7 @@ Each arrow is an import. The map shows the main ones only: it leaves out most im
 | `ui/widget-renderer.js`        | Renders the analysis-mode UI: "Start Tour" button and multi-tour dropdown, for the tours whose show condition holds. Hands auto-start to `tour-helpers.js`.                                                                                                                                                                     |
 | `ui/toolbar-injector.js`       | With **Show toolbar button** on, puts a tour button in the Sense toolbar. Merges the visible tours of every Onboard.qs object on the sheet into one button or dropdown, and puts it back after sheet changes.                                                                                                                   |
 | `ui/tour-editor.js`            | Full-screen modal editor for creating/editing tours and steps in edit mode.                                                                                                                                                                                                                                                     |
+| `ui/step-drag.js`              | Moves a step in the tour editor's list by dragging it with the mouse: pointer events, the line that shows where it lands, scrolling at the list's edges, and what cancels a drag. Knows the rows, not the tours.                                                                                                                |
 | `ui/confirm-discard.js`        | Asks whether to discard unsaved changes. Used by the tour editor and the Markdown editor dialog.                                                                                                                                                                                                                                |
 | `ui/markdown-editor-dialog.js` | The larger Markdown editor that the property panel's **Edit in Markdown editor** button opens for a step description.                                                                                                                                                                                                           |
 | `ui/markdown-toolbar.js`       | Tabbed Write / Preview Markdown editor with a formatting toolbar, shared by the tour editor and the Markdown editor dialog.                                                                                                                                                                                                     |
@@ -312,6 +315,7 @@ src/
 │   ├── widget-renderer.js    # Analysis mode widget
 │   ├── toolbar-injector.js   # Tour button in the Sense toolbar
 │   ├── tour-editor.js        # Edit mode modal editor
+│   ├── step-drag.js          # Dragging of steps in the tour editor
 │   ├── confirm-discard.js    # Unsaved-changes confirmation dialog
 │   ├── markdown-editor-dialog.js # Property panel's Markdown editor dialog
 │   └── markdown-toolbar.js   # Tabbed Write/Preview Markdown editor
