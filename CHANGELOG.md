@@ -1,5 +1,109 @@
 # Changelog
 
+## [1.12.0](https://github.com/ptarmiganlabs/onboard.qs/compare/onboard-qs-v1.11.0...onboard-qs-v1.12.0) (2027-01-02)
+
+
+### Features
+
+* choose fields, values and bookmarks in the tour editor ([df4f465](https://github.com/ptarmiganlabs/onboard.qs/commit/df4f4658914784e7341818fb5d58493f9c8612c4))
+* let a step make or clear selections, or apply a bookmark ([6f6c7e9](https://github.com/ptarmiganlabs/onboard.qs/commit/6f6c7e95735df5de3c016d226e5785c4ae416c85))
+* let a tour keep the changes its step actions made ([1ef40be](https://github.com/ptarmiganlabs/onboard.qs/commit/1ef40becdeae7a63e1bcde75b5db577d3720df92)), closes [#364](https://github.com/ptarmiganlabs/onboard.qs/issues/364)
+* move a step in the tour editor by dragging it ([6e2bff3](https://github.com/ptarmiganlabs/onboard.qs/commit/6e2bff32f8901a4ec70e2b073e3cc843cca92aeb)), closes [#414](https://github.com/ptarmiganlabs/onboard.qs/issues/414)
+* publish the running tour in session variables ([dc76f75](https://github.com/ptarmiganlabs/onboard.qs/commit/dc76f753629db4a27bdbdc8b58061ceeca11f151)), closes [#365](https://github.com/ptarmiganlabs/onboard.qs/issues/365)
+* put back what step actions changed when a tour ends ([200ebf6](https://github.com/ptarmiganlabs/onboard.qs/commit/200ebf6a1e469210ce6b3249be6cb63180eff008)), closes [#364](https://github.com/ptarmiganlabs/onboard.qs/issues/364)
+* set Qlik variables before a tour step is shown ([9049362](https://github.com/ptarmiganlabs/onboard.qs/commit/9049362c04c78499cc795f5160471888c54b71a7)), closes [#363](https://github.com/ptarmiganlabs/onboard.qs/issues/363)
+
+
+### Bug Fixes
+
+* accept any code of the client's own for a missing variable ([46db78f](https://github.com/ptarmiganlabs/onboard.qs/commit/46db78fd72e4f0d297f53b5e42f31031fe268fab))
+* bring the tour editor back at once when a step preview closes ([bd79e56](https://github.com/ptarmiganlabs/onboard.qs/commit/bd79e5682b4c19c18eac4cc94178248430f60b71)), closes [#409](https://github.com/ptarmiganlabs/onboard.qs/issues/409)
+* bring the tour editor back when a preview fails to close ([1dbfa0e](https://github.com/ptarmiganlabs/onboard.qs/commit/1dbfa0e01401bcf2bc1daed7f118a0eb2e092bd3))
+* create no variables for an object that has gone ([c98808e](https://github.com/ptarmiganlabs/onboard.qs/commit/c98808e07af26fd2e426a60cbd9d270f8e313a4b))
+* create no variables once publishing has been turned off ([31a1095](https://github.com/ptarmiganlabs/onboard.qs/commit/31a10953f92132c42701ecbc5f92607d0627ad9c))
+* don't hold a preview up for hidden tabs if no object is rendered ([f7bf847](https://github.com/ptarmiganlabs/onboard.qs/commit/f7bf8475466888a7590bef9abd47b5e3115e411e))
+* don't log a refusal for a field that has its values ([22271af](https://github.com/ptarmiganlabs/onboard.qs/commit/22271af03f11042c3ca37aa8d97917ee05c68e42))
+* don't take a failed lookup for a name that the app uses ([2000e1c](https://github.com/ptarmiganlabs/onboard.qs/commit/2000e1cf4a62a9effd4d3069a5c9b7b7ad3d7827))
+* don't take a list that is missing from an answer for an empty one ([b46fa3e](https://github.com/ptarmiganlabs/onboard.qs/commit/b46fa3e917787fa2010ecc8b0275a44027f30307))
+* don't take our own new variable for one of the app's ([1932f7e](https://github.com/ptarmiganlabs/onboard.qs/commit/1932f7ebf23fcec2c7c51fcbaf48eef3570ba152))
+* don't wait for hidden tabs to go while the sheet is edited ([4d72d7e](https://github.com/ptarmiganlabs/onboard.qs/commit/4d72d7e319f7f213aae10843662197bbcdfba14a))
+* find tabs although the engine drops a layout call ([e0e6277](https://github.com/ptarmiganlabs/onboard.qs/commit/e0e62776b421debdab0a7f222abc8b91f2e87836))
+* find texts that Qlik reads as a group, expression or quote ([e99037d](https://github.com/ptarmiganlabs/onboard.qs/commit/e99037d15c52e7a3c79ca736e82e0339ed01a021))
+* forget tabs that are gone although another object can't be read ([426408b](https://github.com/ptarmiganlabs/onboard.qs/commit/426408b0883bc3f41c612c96ec200f70d732d2e3))
+* keep a value that a step selects again ([e5b827a](https://github.com/ptarmiganlabs/onboard.qs/commit/e5b827a5d222cfc17dfad83a7b6e79f8c18f1c47))
+* keep keys from Qlik Sense while the About dialog is open ([9808e0a](https://github.com/ptarmiganlabs/onboard.qs/commit/9808e0ad284184b388622591b21adf7b845e2f87))
+* keep keys from Qlik Sense while the tour editor is open ([afb12b4](https://github.com/ptarmiganlabs/onboard.qs/commit/afb12b4c8555573881ca269ac04e21ba59299a5a)), closes [#415](https://github.com/ptarmiganlabs/onboard.qs/issues/415)
+* keep the names in step actions as written on import ([1ebcd1c](https://github.com/ptarmiganlabs/onboard.qs/commit/1ebcd1c648c93c52b9a8832ae2b1a2537ba99504))
+* keep the step list where it is scrolled to in the tour editor ([b0c5998](https://github.com/ptarmiganlabs/onboard.qs/commit/b0c5998a99553f14b33a6e76d73b1dd01617be96))
+* keep the tabs already found when a tab container can't be read ([745b7c7](https://github.com/ptarmiganlabs/onboard.qs/commit/745b7c7c5cfd4fbc3965e3f5dddb1f53cf6986a9))
+* keep tours and step previews from ending each other ([efb7e34](https://github.com/ptarmiganlabs/onboard.qs/commit/efb7e34d8a230d892b1a84c90f817bd9912e1eb4))
+* keep undo in a dialog from changing the fields behind it ([dd1532c](https://github.com/ptarmiganlabs/onboard.qs/commit/dd1532cda6f40c3ce3525b2b97e7b2a5f8feb0c3)), closes [#415](https://github.com/ptarmiganlabs/onboard.qs/issues/415)
+* keep using session objects again after a lost connection ([71c2baf](https://github.com/ptarmiganlabs/onboard.qs/commit/71c2bafddb4d7945d20a3e36715291e51f8323e4))
+* leave Sense a moment when it redraws tabs before the layout comes ([9971f83](https://github.com/ptarmiganlabs/onboard.qs/commit/9971f83dd557b7afe74a67bc3f2c8db154541fd4)), closes [#365](https://github.com/ptarmiganlabs/onboard.qs/issues/365)
+* look a variable up once for each try to create it ([ec234b7](https://github.com/ptarmiganlabs/onboard.qs/commit/ec234b7438f5569ede5bef16c84968b192e0a67d))
+* notice all that the user selects while the selections are read ([5689ef6](https://github.com/ptarmiganlabs/onboard.qs/commit/5689ef68f02d8ee1b817195f34a39bc1353ece8d))
+* open a tab that is inside a layout container in a preview ([9b2a265](https://github.com/ptarmiganlabs/onboard.qs/commit/9b2a26576b6df61bcc978224997b10983170382b))
+* open the tour editor although a chart never answers ([c951745](https://github.com/ptarmiganlabs/onboard.qs/commit/c951745709ad6aed1c2093364a3496628b4ab3ce))
+* publish a preview over the connection that the editor uses ([ec1b729](https://github.com/ptarmiganlabs/onboard.qs/commit/ec1b729a9885175760bd67a739a468a739bd3988))
+* publish a tour whose object Sense makes anew as it starts ([048b60d](https://github.com/ptarmiganlabs/onboard.qs/commit/048b60d4ae72093af068b0bd86f22f81173823ba))
+* publish the tour name of a preview as it is in the editor ([d2ca9e8](https://github.com/ptarmiganlabs/onboard.qs/commit/d2ca9e8203eac396f507d7591d901e69fff9097a))
+* put back the number of a variable that several steps set ([56ad75b](https://github.com/ptarmiganlabs/onboard.qs/commit/56ad75b114dcc8ef749cb842856704f02ae7c304))
+* put slow formulas back, and try again when a tour closes, after review ([81e3485](https://github.com/ptarmiganlabs/onboard.qs/commit/81e348542ddf9d526a91f26de8da4e102f935689)), closes [#364](https://github.com/ptarmiganlabs/onboard.qs/issues/364)
+* remember a tour as seen however soon it is closed ([eaf4b43](https://github.com/ptarmiganlabs/onboard.qs/commit/eaf4b43653a308d059456c0633b633b6932ac480)), closes [#408](https://github.com/ptarmiganlabs/onboard.qs/issues/408)
+* remember that an action turned on waiting for a redraw ([4b20330](https://github.com/ptarmiganlabs/onboard.qs/commit/4b20330b0c97d56b2da4543c060c075f24b51a01))
+* say in the tour editor that Previous undoes a step's actions ([ec04c17](https://github.com/ptarmiganlabs/onboard.qs/commit/ec04c173998dba845143d3c1d33d782a05f6ec30)), closes [#364](https://github.com/ptarmiganlabs/onboard.qs/issues/364)
+* skip formulas with unknown fields and keep the preview up, after review ([21f366c](https://github.com/ptarmiganlabs/onboard.qs/commit/21f366ce0bb685906684d103df3d69d85766d1c0)), closes [#363](https://github.com/ptarmiganlabs/onboard.qs/issues/363)
+* wait for Sense to redraw a container's tabs before opening one ([da95867](https://github.com/ptarmiganlabs/onboard.qs/commit/da958678224c25a4d08864faef358fb9481103fe)), closes [#365](https://github.com/ptarmiganlabs/onboard.qs/issues/365)
+* wait for the tab buttons when all tabs were hidden ([85b1ec9](https://github.com/ptarmiganlabs/onboard.qs/commit/85b1ec934e3133d9ef9aeb7e6381f8d6b2ee360d))
+* wait until Qlik has taken in a step's state before reading layouts ([267be2b](https://github.com/ptarmiganlabs/onboard.qs/commit/267be2baeca9f2349b0a72e462251b3bc94dd1b7))
+
+
+### Miscellaneous
+
+* compare what each action selects from several selections ([ed8d066](https://github.com/ptarmiganlabs/onboard.qs/commit/ed8d0667007a861db981fabfb8f60c7cfbf4343e))
+* cover more of the selections that steps make ([c0a7738](https://github.com/ptarmiganlabs/onboard.qs/commit/c0a773837423bdab83444b6a949b6cd8c78e1666))
+* cover the buttons that move and clone a step ([833bf6c](https://github.com/ptarmiganlabs/onboard.qs/commit/833bf6c74390487bd675a5efe53b6c9e4d114d3a))
+* **deps-dev:** bump js-yaml from 3.15.2 to 3.15.3 ([d42dc82](https://github.com/ptarmiganlabs/onboard.qs/commit/d42dc82b3539316245e32f29de5efe8b167747c9))
+* **deps-dev:** bump mermaid from 12.2.0 to 12.4.1 ([01667f8](https://github.com/ptarmiganlabs/onboard.qs/commit/01667f83da65e0c12a37cefa0e1966034737b669))
+* **deps-dev:** lift domutils, css-what and semver past their advisories ([7da2f3e](https://github.com/ptarmiganlabs/onboard.qs/commit/7da2f3edfab193e2e054c3906acbf82a3fd368c6))
+* **deps:** bump actions/setup-node from 6.4.0 to 7.2.0 ([7b360fd](https://github.com/ptarmiganlabs/onboard.qs/commit/7b360fdf2b0c0f0258fac5e1372ce01ba734f73e))
+* **deps:** bump github/codeql-action/analyze from 4.39.2 to 4.39.5 ([e4e6cb9](https://github.com/ptarmiganlabs/onboard.qs/commit/e4e6cb97d7d73875ec17152db1303e2fc805b537))
+* **deps:** bump github/codeql-action/autobuild from 4.39.2 to 4.39.5 ([2d21b9b](https://github.com/ptarmiganlabs/onboard.qs/commit/2d21b9befede127db0500837105a2902bc3c2fe1))
+* **deps:** bump github/codeql-action/init from 4.39.2 to 4.39.5 ([a8818d3](https://github.com/ptarmiganlabs/onboard.qs/commit/a8818d3420d8eb06b7a328db91288bb3daf1af2c))
+* **deps:** bump github/codeql-action/upload-sarif from 4.39.2 to 4.39.5 ([c876a38](https://github.com/ptarmiganlabs/onboard.qs/commit/c876a38e07bba2cf8281a87b4cca95b5456c2fd5))
+* **deps:** bump postcss-selector-parser ([12a1e35](https://github.com/ptarmiganlabs/onboard.qs/commit/12a1e35392da0a2085f78afac480fada75acb2ad))
+* don't time how soon a tab is clicked in the browser ([b6af457](https://github.com/ptarmiganlabs/onboard.qs/commit/b6af45729f141fa66f0ccdb12fa799e73e4d9337))
+* give the waits in the browser tests a deadline ([f8cf63e](https://github.com/ptarmiganlabs/onboard.qs/commit/f8cf63e01fca92f2fb0cc793777ab6db7f68d292))
+* keep lint-staged off the stash all worktrees share ([d60a02f](https://github.com/ptarmiganlabs/onboard.qs/commit/d60a02f7ff69bdd4254989c43439ff31de448118))
+* leave no empty zip when packaging fails early ([ac574ca](https://github.com/ptarmiganlabs/onboard.qs/commit/ac574ca651139da89bf3e230eccb400dcbe675fc))
+
+
+### Refactoring
+
+* let a change noted for undo be taken back ([ad13807](https://github.com/ptarmiganlabs/onboard.qs/commit/ad138079ad313a5fcc400b1f19547e1273159ea9))
+* let go of the keys however the tour editor closes ([1b32661](https://github.com/ptarmiganlabs/onboard.qs/commit/1b326617d90319cda8bc753889f2ad9344fc429b))
+* move the retries of engine calls to a module of their own ([3d9f4a5](https://github.com/ptarmiganlabs/onboard.qs/commit/3d9f4a529c2e9e2d93a6d4175fa5b11c1ffca179))
+
+
+### Documentation
+
+* call the tour version setting by its property panel label ([094d902](https://github.com/ptarmiganlabs/onboard.qs/commit/094d9024a019ecccce971d5900e7fefb7b2acaa6))
+* correct how many calls a step with one action makes ([593c03a](https://github.com/ptarmiganlabs/onboard.qs/commit/593c03a452f9db1d7e409dae70050451a06d045e))
+* describe how steps are dragged in the tour editor ([c1266dc](https://github.com/ptarmiganlabs/onboard.qs/commit/c1266dcb64b80542fb6d64a2cd08b162bc9f98c4))
+* describe step actions ([45a5907](https://github.com/ptarmiganlabs/onboard.qs/commit/45a5907b4776a4ce73e1c8bf7437e7bac5b71b47))
+* describe the actions for selections and bookmarks ([2a7b4e3](https://github.com/ptarmiganlabs/onboard.qs/commit/2a7b4e3aafd60e47b48734b4c762b9e0b07188cc))
+* describe the keyboard and the focus in the tour editor ([6b918d6](https://github.com/ptarmiganlabs/onboard.qs/commit/6b918d6903b1fc16b1715f0c6671f80095caf81a))
+* describe the tour state variables and Sense's Back button ([6d379dd](https://github.com/ptarmiganlabs/onboard.qs/commit/6d379dd78e342cf325e16af7ac286dbc16e1e845))
+* describe what a tour puts back, and when ([a59a43e](https://github.com/ptarmiganlabs/onboard.qs/commit/a59a43eab110c0672ba47cf102c79e09b5f62568)), closes [#364](https://github.com/ptarmiganlabs/onboard.qs/issues/364)
+* load the changelog recipe's release notes from Excel too ([b0a8b12](https://github.com/ptarmiganlabs/onboard.qs/commit/b0a8b12bb0621f4ee88b19c5c76b81189c0e7290))
+* name both cases in which selections can't be put back ([bf03a43](https://github.com/ptarmiganlabs/onboard.qs/commit/bf03a435a616be2018444c0720a72585ad957238))
+* name the checks that a merge requires ([ffe06f0](https://github.com/ptarmiganlabs/onboard.qs/commit/ffe06f06962b419d4d0ecababfef59d9fd374a61))
+* say that a step can't use a fuzzy search ([08f0768](https://github.com/ptarmiganlabs/onboard.qs/commit/08f0768816b9e88e391439d1451a60fb02f3028d))
+* say that step actions are tested on Qlik Cloud ([0529193](https://github.com/ptarmiganlabs/onboard.qs/commit/0529193d8f024f44ba1d5703f25d795d8da52853))
+* say that what a sheet selects when it opens stays ([1a35609](https://github.com/ptarmiganlabs/onboard.qs/commit/1a35609987a14fdd1eb4ef630546f9c0cf129f2a))
+* say when an earlier step without actions leaves the tour ([20d9484](https://github.com/ptarmiganlabs/onboard.qs/commit/20d9484e978a307a6f2281c81e60f8da90e2ff9a)), closes [#364](https://github.com/ptarmiganlabs/onboard.qs/issues/364)
+* say when the answer to a step's state can come late ([897fa0d](https://github.com/ptarmiganlabs/onboard.qs/commit/897fa0d3d13f589725938ee6ceecfdd5122f41ea))
+
 ## [1.11.0](https://github.com/ptarmiganlabs/onboard.qs/compare/onboard-qs-v1.10.2...onboard-qs-v1.11.0) (2026-12-12)
 
 
