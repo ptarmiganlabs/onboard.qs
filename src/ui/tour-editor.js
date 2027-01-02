@@ -5,6 +5,7 @@ import { detectPlatformType, getPlatformAdapter } from '../platform/index';
 import { exportToursAndTheme, importFromFile, mergeTours } from '../tour/tour-io';
 import { createTabbedMarkdownEditor } from './markdown-toolbar';
 import { confirmDiscardChanges } from './confirm-discard';
+import { enableStepDrag } from './step-drag';
 import { DIALOG_SIZE_OPTIONS, getDialogSize } from '../util/dialog-size';
 import { wrapExpressions, overlayExpressions, readNumberOrFormula } from '../util/expressions';
 import { defaultTexts, newTourTexts } from '../util/default-texts';
@@ -303,6 +304,21 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
     }
 
     /**
+     * Move a step of the selected tour to another place, and select it.
+     *
+     * @param {number} from - The step's index.
+     * @param {number} to - Its index after the move.
+     */
+    function moveStep(from, to) {
+        const { steps } = tours[selectedTourIndex];
+        const [step] = steps.splice(from, 1);
+        steps.splice(to, 0, step);
+        selectedStepIndex = to;
+        render();
+        showSelectedStep();
+    }
+
+    /**
      * Attach event listeners to inner elements after render.
      */
     function attachInnerListeners() {
@@ -456,12 +472,17 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 const steps = tours[selectedTourIndex].steps;
                 const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
                 if (targetIdx < 0 || targetIdx >= steps.length) return;
-                [steps[idx], steps[targetIdx]] = [steps[targetIdx], steps[idx]];
-                selectedStepIndex = targetIdx;
-                render();
-                showSelectedStep();
+                moveStep(idx, targetIdx);
             });
         });
+
+        // The same by dragging the row. The number says so, as it has no room
+        // for a handle
+        if (!readOnly && tours[selectedTourIndex]?.steps?.length > 1) {
+            overlay.querySelectorAll('.onboard-qs-editor__step-number').forEach((number) => {
+                number.title = 'Drag to move';
+            });
+        }
 
         // Step detail form inputs
         attachStepDetailListeners();
@@ -977,6 +998,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
     // Attach initial inner listeners
     attachInnerListeners();
     lockIfReadOnly();
+    const stopStepDrag = readOnly ? null : enableStepDrag(overlay, moveStep);
     if (openAtActions) {
         overlay.querySelector('.onboard-qs-editor__actions')?.scrollIntoView({ block: 'center' });
     }
@@ -992,6 +1014,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
             destroyTour(currentHighlight);
             currentHighlight = null;
         }
+        stopStepDrag?.();
         overlay.removeEventListener('keydown', escHandler);
         overlay.remove();
         if (onClose) onClose();
