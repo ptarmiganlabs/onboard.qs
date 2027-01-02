@@ -8,6 +8,8 @@
  * @module ui/confirm-discard
  */
 
+import { holdKeys } from './keyboard-guard';
+
 // ---------------------------------------------------------------------------
 // CSS class prefix — keeps selectors consistent and easy to grep
 // ---------------------------------------------------------------------------
@@ -30,9 +32,6 @@ export function confirmDiscardChanges() {
             resolve(false);
             return;
         }
-
-        // Remember the previously focused element so we can restore it later
-        const previouslyFocused = /** @type {HTMLElement|null} */ (document.activeElement);
 
         const backdrop = document.createElement('div');
         backdrop.className = `${CLS}-backdrop`;
@@ -82,11 +81,8 @@ export function confirmDiscardChanges() {
          * @param {boolean} result - Whether to discard (true) or stay (false).
          */
         const cleanup = (result) => {
-            document.removeEventListener('keydown', onKey, true);
             backdrop.remove();
-            if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
-                previouslyFocused.focus();
-            }
+            releaseKeys();
             resolve(result);
         };
 
@@ -96,21 +92,12 @@ export function confirmDiscardChanges() {
             if (e.target === backdrop) cleanup(false);
         });
 
-        // Capture-phase handler so the confirmation Escape is consumed
-        // before the parent editor's own keydown listener fires.
-        /**
-         * Handle keyboard events inside the confirmation dialog.
-         *
-         * @param {KeyboardEvent} e - The keyboard event.
-         */
-        const onKey = (e) => {
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
+        const releaseKeys = holdKeys(backdrop, {
+            /** Esc keeps the changes. */
+            onEscape: () => {
                 cleanup(false);
-            }
-        };
-        document.addEventListener('keydown', onKey, true);
+            },
+        });
 
         // Focus the safe option to prevent accidental data loss
         keepBtn.focus();

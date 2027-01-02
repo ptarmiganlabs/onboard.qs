@@ -11,6 +11,7 @@
 
 import { createTabbedMarkdownEditor } from './markdown-toolbar';
 import { confirmDiscardChanges } from './confirm-discard';
+import { holdKeys } from './keyboard-guard';
 import logger from '../util/logger';
 
 // ---------------------------------------------------------------------------
@@ -19,6 +20,13 @@ import logger from '../util/logger';
 
 /** @type {HTMLElement|null} */
 let activeBackdrop = null;
+
+/**
+ * Lets go of the keys that the open dialog holds.
+ *
+ * @type {(() => void)|null}
+ */
+let releaseKeys = null;
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -181,24 +189,15 @@ export function openMarkdownEditorDialog({ title, value, maxLength, onSave }) {
     footer.appendChild(saveBtn);
     dialog.appendChild(footer);
 
-    // -- Keyboard handler --
-    /**
-     * Guard close on Escape key.
-     *
-     * @param {KeyboardEvent} e - Keyboard event.
-     */
-    const onKeyDown = (e) => {
-        if (e.key === 'Escape') {
-            e.preventDefault();
-            guardedClose();
-        }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    backdrop._oqsKeyHandler = onKeyDown;
-
     // -- Mount --
     backdrop.appendChild(dialog);
     document.body.appendChild(backdrop);
+    releaseKeys = holdKeys(backdrop, {
+        /** Close the dialog, unless the user wants to keep the changes. */
+        onEscape: () => {
+            guardedClose();
+        },
+    });
     textarea.focus();
 
     logger.debug('Markdown editor dialog opened:', title);
@@ -209,10 +208,9 @@ export function openMarkdownEditorDialog({ title, value, maxLength, onSave }) {
  */
 export function closeMarkdownEditorDialog() {
     if (activeBackdrop) {
-        if (activeBackdrop._oqsKeyHandler) {
-            document.removeEventListener('keydown', activeBackdrop._oqsKeyHandler);
-        }
         activeBackdrop.remove();
         activeBackdrop = null;
+        releaseKeys();
+        releaseKeys = null;
     }
 }

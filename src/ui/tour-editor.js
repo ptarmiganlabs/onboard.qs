@@ -5,6 +5,7 @@ import { detectPlatformType, getPlatformAdapter } from '../platform/index';
 import { exportToursAndTheme, importFromFile, mergeTours } from '../tour/tour-io';
 import { createTabbedMarkdownEditor } from './markdown-toolbar';
 import { confirmDiscardChanges } from './confirm-discard';
+import { holdKeys } from './keyboard-guard';
 import { enableStepDrag } from './step-drag';
 import { DIALOG_SIZE_OPTIONS, getDialogSize } from '../util/dialog-size';
 import { wrapExpressions, overlayExpressions, readNumberOrFormula } from '../util/expressions';
@@ -185,7 +186,23 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
     const overlay = document.createElement('div');
     overlay.id = 'onboard-qs-editor-overlay';
     overlay.className = 'onboard-qs-editor-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'onboard-qs-editor-title');
     document.body.appendChild(overlay);
+
+    // From here on, no key reaches Qlik Sense: Delete would remove the object
+    // from the sheet (#415). The focus is on the editor itself and not on a
+    // control, so a key that was meant for something else does nothing.
+    /** What Esc does: nothing until the editor is drawn. */
+    let closeWithEsc = () => {};
+    const releaseKeys = holdKeys(overlay, {
+        /** Close the editor. */
+        onEscape: () => {
+            closeWithEsc();
+        },
+    });
+    overlay.focus({ preventScroll: true });
 
     // A linked copy of a master item shows the master's tours. Its own
     // properties have none, and setProperties() on it changes nothing it
@@ -219,15 +236,22 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
     // Capture a serialised baseline so we can detect unsaved changes later.
     const toursBaseline = JSON.stringify(tours);
 
-    overlay.innerHTML = buildEditorHTML(
-        tours,
-        sheetObjects,
-        selectedTourIndex,
-        selectedStepIndex,
-        readOnly,
-        formulasRead,
-        publishes
-    );
+    try {
+        overlay.innerHTML = buildEditorHTML(
+            tours,
+            sheetObjects,
+            selectedTourIndex,
+            selectedStepIndex,
+            readOnly,
+            formulasRead,
+            publishes
+        );
+    } catch (err) {
+        // An empty overlay would cover the page and keep its keys
+        overlay.remove();
+        releaseKeys();
+        throw err;
+    }
 
     // Nothing can be chosen in a linked copy, so its app isn't asked for anything
     const appLists = readOnly ? null : createAppLists(app, overlay);
@@ -250,9 +274,6 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 }
             });
     }
-
-    // Prevent Qlik from capturing keyboard events in the modal
-    overlay.addEventListener('keydown', (e) => e.stopPropagation());
 
     // The tour whose steps are listed now
     let listedTour = tours[selectedTourIndex];
@@ -282,8 +303,13 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
     /**
      * Re-render the editor body panels (preserves header with Save/Cancel).
      * The step list stays where it is scrolled to, unless it is another tour's.
+     *
+     * The control that had the focus is gone then. Without a control to give
+     * it to, or if that is disabled now, it goes to the editor itself.
+     *
+     * @param {string} [control] - Selector of the control that gets the focus.
      */
-    function render() {
+    function render(control) {
         const body = overlay.querySelector('.onboard-qs-editor__body');
         if (body) {
             // Not by its index, which changes when a tour above it is deleted
@@ -300,6 +326,11 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
             attachInnerListeners();
             lockIfReadOnly();
             stepListElement().scrollTop = scrollTop;
+            const target = control && overlay.querySelector(`${control}:enabled`);
+            if (target) target.focus({ preventScroll: true });
+            else if (!overlay.contains(document.activeElement)) {
+                overlay.focus({ preventScroll: true });
+            }
         }
     }
 
@@ -308,13 +339,17 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
      *
      * @param {number} from - The step's index.
      * @param {number} to - Its index after the move.
+     * @param {string} [direction] - The button it was moved with, 'up' or 'down'. It keeps the focus.
      */
-    function moveStep(from, to) {
+    function moveStep(from, to, direction) {
         const { steps } = tours[selectedTourIndex];
         const [step] = steps.splice(from, 1);
         steps.splice(to, 0, step);
         selectedStepIndex = to;
-        render();
+        render(
+            direction &&
+                `.onboard-qs-editor__move-step[data-step-index="${to}"][data-direction="${direction}"]`
+        );
         showSelectedStep();
     }
 
@@ -357,7 +392,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 });
                 selectedTourIndex = tours.length - 1;
                 selectedStepIndex = -1;
-                render();
+                render('.onboard-qs-editor__add-tour');
             });
         }
 
@@ -392,7 +427,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 tours.splice(idx + 1, 0, clone);
                 selectedTourIndex = idx + 1;
                 selectedStepIndex = -1;
-                render();
+                render(`.onboard-qs-editor__clone-tour[data-tour-index="${idx}"]`);
             });
         });
 
@@ -425,7 +460,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                     disableInteraction: true,
                 });
                 selectedStepIndex = tour.steps.length - 1;
-                render();
+                render('.onboard-qs-editor__add-step');
                 showSelectedStep();
             });
         }
@@ -457,7 +492,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 delete clone.cId;
                 steps.splice(idx + 1, 0, clone);
                 selectedStepIndex = idx + 1;
-                render();
+                render(`.onboard-qs-editor__clone-step[data-step-index="${idx}"]`);
                 showSelectedStep();
             });
         });
@@ -472,7 +507,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 const steps = tours[selectedTourIndex].steps;
                 const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
                 if (targetIdx < 0 || targetIdx >= steps.length) return;
-                moveStep(idx, targetIdx);
+                moveStep(idx, targetIdx, dir);
             });
         });
 
@@ -516,20 +551,6 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                 const tourState = openTourState(app, objectId, layout.tourState);
 
                 /**
-                 * Dismiss preview when the Escape key is pressed. The focus
-                 * can still be in the hidden editor, which would close too if
-                 * the key press got there.
-                 *
-                 * @param {KeyboardEvent} e - The keyboard event.
-                 */
-                const dismissOnKey = (e) => {
-                    if (e.key === 'Escape') {
-                        e.stopPropagation();
-                        restoreEditor();
-                    }
-                };
-
-                /**
                  * Dismiss preview on any mouse click by the user. Opening the
                  * tab that the step's object is in clicks it from code, which
                  * also ends up here.
@@ -552,7 +573,6 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                     if (dismissed) return;
                     dismissed = true;
                     clearTimeout(autoTimer);
-                    window.removeEventListener('keydown', dismissOnKey, true);
                     window.removeEventListener('click', dismissOnClick, true);
                     activePreviewCleanup = null;
                     previewClosed();
@@ -563,16 +583,23 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
                         currentHighlight = null;
                     }
                     overlay.style.display = '';
+                    releasePreviewKeys();
                 }
 
                 activePreviewCleanup = restoreEditor;
                 // From here on, no tour starts over it
                 const previewClosed = openPreview(restoreEditor);
 
+                // Esc ends the preview, and not the hidden editor. Other keys
+                // are the popover's, once there is one
+                const releasePreviewKeys = holdKeys(
+                    () => document.querySelector('.driver-popover'),
+                    { onEscape: restoreEditor }
+                );
+
                 // On the window, in the capture phase, before anything can stop
                 // them: driver.js does so with clicks on its popover and dimmed
                 // area. The click on Preview is past the window already
-                window.addEventListener('keydown', dismissOnKey, true);
                 window.addEventListener('click', dismissOnClick, true);
 
                 /**
@@ -661,7 +688,7 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
         if (selectorTypeSelect) {
             selectorTypeSelect.addEventListener('change', (e) => {
                 step.selectorType = e.target.value;
-                render();
+                render('.onboard-qs-editor__step-selector-type');
             });
         }
 
@@ -980,20 +1007,10 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
         }
     });
 
-    // Close on ESC — listen on the overlay (not document) because the
-    // overlay stops keydown propagation to prevent Qlik from capturing keys.
-    /**
-     * Handle ESC key to guard-close the editor.
-     *
-     * @param {KeyboardEvent} e - The keyboard event.
-     */
-    const escHandler = (e) => {
-        if (e.key === 'Escape') {
-            e.preventDefault();
-            guardedClose();
-        }
+    /** Esc closes the editor, and asks first if there are unsaved changes. */
+    closeWithEsc = () => {
+        guardedClose();
     };
-    overlay.addEventListener('keydown', escHandler);
 
     // Attach initial inner listeners
     attachInnerListeners();
@@ -1015,8 +1032,8 @@ export async function openTourEditor({ layout, model, app, sheetObjects, actions
             currentHighlight = null;
         }
         stopStepDrag?.();
-        overlay.removeEventListener('keydown', escHandler);
         overlay.remove();
+        releaseKeys();
         if (onClose) onClose();
     }
 }
@@ -1113,7 +1130,7 @@ function buildEditorHTML(
     return `
         <div class="onboard-qs-editor">
             <div class="onboard-qs-editor__header">
-                <h2 class="onboard-qs-editor__header-title">Onboard.qs — Tour Editor</h2>
+                <h2 class="onboard-qs-editor__header-title" id="onboard-qs-editor-title">Onboard.qs — Tour Editor</h2>
                 <div class="onboard-qs-editor__header-actions">
                     ${
                         readOnly && !formulasRead
@@ -2196,8 +2213,6 @@ function showImportDialog(parentOverlay, importData, existingTours, layout, onCo
     const tourCount = importData.tours.length;
     const tourNames = importData.tours.map((t) => t.tourName).join(', ');
 
-    const previouslyFocused = /** @type {HTMLElement|null} */ (document.activeElement);
-
     const dialog = document.createElement('div');
     dialog.className = 'onboard-qs-import-dialog-overlay';
     dialog.innerHTML = `
@@ -2238,25 +2253,22 @@ function showImportDialog(parentOverlay, importData, existingTours, layout, onCo
 
     parentOverlay.appendChild(dialog);
 
-    // Focus the first interactive element in the dialog
-    dialog.querySelector('input[name="oqs-import-mode"]')?.focus();
-
     /**
-     * Removes the dialog and restores focus to the previously focused element.
+     * Removes the dialog. The focus goes back to where it was.
      *
      * @returns {void}
      */
     const closeDialog = () => {
         dialog.remove();
-        previouslyFocused?.focus();
+        releaseKeys();
     };
 
-    // Prevent clicks from propagating to the editor; Escape closes the dialog
+    const releaseKeys = holdKeys(dialog, { onEscape: closeDialog });
+    // Focus the first interactive element in the dialog
+    dialog.querySelector('input[name="oqs-import-mode"]')?.focus();
+
+    // Prevent clicks from propagating to the editor
     dialog.addEventListener('click', (e) => e.stopPropagation());
-    dialog.addEventListener('keydown', (e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape') closeDialog();
-    });
 
     dialog.querySelector('.onboard-qs-import-dialog__confirm')?.addEventListener('click', () => {
         const mode =
@@ -2305,8 +2317,6 @@ function showExportDialog(parentOverlay, tours, layout) {
         )
         .join('');
 
-    const previouslyFocused = /** @type {HTMLElement|null} */ (document.activeElement);
-
     const dialog = document.createElement('div');
     dialog.className = 'onboard-qs-export-dialog-overlay';
     dialog.innerHTML = `
@@ -2341,25 +2351,22 @@ function showExportDialog(parentOverlay, tours, layout) {
 
     parentOverlay.appendChild(dialog);
 
-    // Focus the first interactive element in the dialog
-    dialog.querySelector('.oqs-export-select-all')?.focus();
-
     /**
-     * Removes the dialog and restores focus to the previously focused element.
+     * Removes the dialog. The focus goes back to where it was.
      *
      * @returns {void}
      */
     const closeDialog = () => {
         dialog.remove();
-        previouslyFocused?.focus();
+        releaseKeys();
     };
 
-    // Prevent clicks from propagating to the editor; Escape closes the dialog
+    const releaseKeys = holdKeys(dialog, { onEscape: closeDialog });
+    // Focus the first interactive element in the dialog
+    dialog.querySelector('.oqs-export-select-all')?.focus();
+
+    // Prevent clicks from propagating to the editor
     dialog.addEventListener('click', (e) => e.stopPropagation());
-    dialog.addEventListener('keydown', (e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape') closeDialog();
-    });
 
     // Select-all toggle
     const selectAllBox = dialog.querySelector('.oqs-export-select-all');

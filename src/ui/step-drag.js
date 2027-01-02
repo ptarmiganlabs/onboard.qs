@@ -11,6 +11,8 @@
  * @module ui/step-drag
  */
 
+import { holdKeys, listenFirst, swallow } from './keyboard-guard';
+
 const ROW = '.onboard-qs-editor__step-item';
 const LIST = '.onboard-qs-editor__panel-content';
 const CAN_DRAG = 'onboard-qs-editor-overlay--can-drag-steps';
@@ -25,31 +27,6 @@ const DRAG_DISTANCE = 5;
 const SCROLL_ZONE = 40;
 /** Scroll speed, in pixels per second, where a zone begins and at the edge itself. */
 const SCROLL_SPEED = { min: 100, max: 900 };
-
-/**
- * Add listeners on the window that get each event before the page does.
- *
- * @param {{[type: string]: (e: Event) => void}} listeners - The listeners by event type.
- *
- * @returns {() => void} Removes them.
- */
-function listenFirst(listeners) {
-    const controller = new AbortController();
-    for (const [type, listener] of Object.entries(listeners)) {
-        window.addEventListener(type, listener, { capture: true, signal: controller.signal });
-    }
-    return () => controller.abort();
-}
-
-/**
- * Stop an event from reaching anything else.
- *
- * @param {Event} e - The event.
- */
-function swallow(e) {
-    e.preventDefault();
-    e.stopImmediatePropagation();
-}
 
 /**
  * Tell whether the mouse is in the part of the list that is in view.
@@ -123,7 +100,8 @@ export function enableStepDrag(overlay, onMove) {
     let stopDragListeners = null;
     let stopAwaitingRelease = null;
     let stopSwallowingClick = null;
-    let stopSwallowingEsc = null;
+    // Lets go of the keys, which are held from the press to the end of the drag
+    let releaseKeys = null;
 
     /**
      * Show where the step lands: a line above a row, or below the last one.
@@ -183,6 +161,7 @@ export function enableStepDrag(overlay, onMove) {
      */
     function end() {
         stopDragListeners?.();
+        releaseKeys?.();
         if (drag?.list) {
             cancelAnimationFrame(drag.frame);
             showLine(null);
@@ -255,45 +234,16 @@ export function enableStepDrag(overlay, onMove) {
     }
 
     /**
-     * Cancel the drag with Esc, without closing the editor. While the key is
-     * held it repeats, and that must not close the editor either.
+     * Cancel the drag with Esc, without closing the editor. Before the press
+     * has become a drag, Esc closes the editor.
      *
-     * @param {KeyboardEvent} e - The key press.
+     * @returns {boolean} Whether Esc has been dealt with.
      */
-    function cancelWithEsc(e) {
-        swallow(e);
-        cancel();
-        stopSwallowingEsc?.();
-        stopSwallowingEsc = listenFirst({
-            /**
-             * Take the repeats. A new press of the key is the user's.
-             *
-             * @param {KeyboardEvent} e - The event.
-             */
-            keydown: (e) => {
-                if (e.key !== 'Escape') return;
-                if (e.repeat) swallow(e);
-                else stopSwallowingEsc?.();
-            },
-            /**
-             * Take the release, which ends it.
-             *
-             * @param {KeyboardEvent} e - The event.
-             */
-            keyup: (e) => {
-                if (e.key !== 'Escape') return;
-                stopSwallowingEsc?.();
-                swallow(e);
-            },
-            /**
-             * The release goes to another window.
-             *
-             * @param {FocusEvent} e - The event.
-             */
-            blur: (e) => {
-                if (e.target === window) stopSwallowingEsc?.();
-            },
-        });
+    function cancelWithEsc() {
+        const isDrag = Boolean(drag.list);
+        if (isDrag) cancel();
+        else end();
+        return isDrag;
     }
 
     /**
@@ -388,17 +338,8 @@ export function enableStepDrag(overlay, onMove) {
             blur: (e) => {
                 if (e.target === window) cancel();
             },
-            /**
-             * Esc cancels a drag. Before it has begun, Esc closes the editor.
-             *
-             * @param {KeyboardEvent} e - The event.
-             */
-            keydown: (e) => {
-                if (e.key !== 'Escape') return;
-                if (drag.list) cancelWithEsc(e);
-                else end();
-            },
         });
+        releaseKeys = holdKeys(overlay, { onEscape: cancelWithEsc });
     }
 
     /**
@@ -419,7 +360,6 @@ export function enableStepDrag(overlay, onMove) {
         end();
         stopAwaitingRelease?.();
         stopSwallowingClick?.();
-        stopSwallowingEsc?.();
         overlay.classList.remove(CAN_DRAG);
         overlay.removeEventListener('pointerdown', onPointerDown);
         overlay.removeEventListener('dragstart', onDragStart);

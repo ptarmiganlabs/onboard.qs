@@ -444,6 +444,15 @@
     font-family: 'QlikView Sans', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
 }
 
+/* These hold the focus when no control in them does (#415). It shows on controls only */
+.onboard-qs-editor-overlay:focus,
+.onboard-qs-import-dialog-overlay:focus,
+.onboard-qs-export-dialog-overlay:focus,
+.oqs-md-editor-backdrop:focus,
+.oqs-confirm-discard-backdrop:focus {
+    outline: none;
+}
+
 .onboard-qs-editor {
     background: #fff;
     border-radius: 8px;
