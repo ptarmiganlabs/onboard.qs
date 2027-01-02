@@ -637,6 +637,25 @@ flowchart TD
 4. **Save** — Writes the modified tours back via `model.getProperties()` → mutate → `model.setProperties()`.
 5. **Cancel** — Closes the editor without saving. Cancel and Escape both ask for confirmation first if there are unsaved changes: tours that differ from when the editor opened, or an imported theme not yet saved. Confirming discards the changes.
 
+### Keyboard and focus
+
+Qlik Sense listens for keys on the document. In edit mode **Delete** removes the selected object from the sheet, and after **Edit Tours** that is the Onboard.qs object itself, with all its tours. So no key may get past the editor ([#415](https://github.com/ptarmiganlabs/onboard.qs/issues/415)).
+
+`holdKeys(root, { onEscape })` in `ui/keyboard-guard.js` sees to that, and returns a function that lets go of the keys. The editor uses it, and so do its import, export and unsaved-changes dialogs, the step preview, a step being dragged, and the Markdown editor dialog. They stack: the last one has the keys.
+
+It listens on the `window` in the capture phase for `keydown`, `keypress`, `keyup`, `cut`, `copy` and `paste`, so it gets them before the page does:
+
+- **The focus is outside the dialog on top**, as it is on `body` when a control that had it is gone: the event stops there, and the focus moves to the dialog. The browser doesn't act on the key either, so Enter clicks nothing behind the editor.
+- **The focus is inside it:** the event goes on to the field, and stops at the dialog's root on its way up. Typing, the browser's own copy, paste and undo, and the Markdown shortcuts work as anywhere. A listener on the document in the capture phase would still get these.
+- **Esc** goes no further in either case, and calls `onEscape` of the dialog on top, once however long the key is held.
+- **Tab** goes round inside the dialog.
+- **The browser's own shortcuts** (with Ctrl, Cmd or Alt, and the F keys) stay the browser's.
+- **A tour on top of the editor** keeps its keys.
+
+When the last dialog closes, the listeners go. A key that is still down then is kept from Sense until it is released, or a held Enter on **Cancel** would open the editor again.
+
+The focus is on the editor itself when it opens, not on a control, so a key meant for something else does nothing. `render()` draws the panels again, and gives the focus to the same control as before, or to the moved step's button. If that is disabled now, or after a delete, the editor itself gets it. When a dialog or the editor closes, the focus goes back to where it was. A new dialog needs a call to `holdKeys()` before it takes the focus. Take it off the page before letting go of the keys.
+
 ### Object picker
 
 The step form includes a dropdown of all objects on the current sheet. The list is populated by calling `adapter.getSheetObjects(app)`, which uses the Engine API to enumerate objects and enrich their titles.
