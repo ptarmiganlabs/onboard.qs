@@ -40,6 +40,7 @@ graph TD
             MED[ui/markdown-editor-dialog.js<br/>Markdown Editor Dialog]
             MT[ui/markdown-toolbar.js<br/>Write / Preview Editor]
             CD[ui/confirm-discard.js<br/>Unsaved-Changes Dialog]
+            KG[ui/keyboard-guard.js<br/>Keeps Keys from Sense]
         end
 
         subgraph "Theme Layer"
@@ -106,6 +107,11 @@ graph TD
     TE --> SD
     MED --> MT
     MED --> CD
+    TE --> KG
+    SD --> KG
+    MED --> KG
+    CD --> KG
+    WR --> KG
     TR --> TB
     TB --> XS
     TB --> SE
@@ -156,6 +162,7 @@ Each arrow is an import. The map shows the main ones only: it leaves out most im
 | `ui/tour-editor.js`            | Full-screen modal editor for creating/editing tours and steps in edit mode.                                                                                                                                                                                                                                                     |
 | `ui/step-drag.js`              | Moves a step in the tour editor's list by dragging it with the mouse: pointer events, the line that shows where it lands, scrolling at the list's edges, and what cancels a drag. Knows the rows, not the tours.                                                                                                                |
 | `ui/confirm-discard.js`        | Asks whether to discard unsaved changes. Used by the tour editor and the Markdown editor dialog.                                                                                                                                                                                                                                |
+| `ui/keyboard-guard.js`         | Keeps the keys from Qlik Sense while the tour editor or one of the dialogs is open, gives Esc to the one on top, keeps Tab inside it, and puts the focus back when it closes. See [Keyboard and focus](TOUR-SYSTEM.md#keyboard-and-focus).                                                                                      |
 | `ui/markdown-editor-dialog.js` | The larger Markdown editor that the property panel's **Edit in Markdown editor** button opens for a step description.                                                                                                                                                                                                           |
 | `ui/markdown-toolbar.js`       | Tabbed Write / Preview Markdown editor with a formatting toolbar, shared by the tour editor and the Markdown editor dialog.                                                                                                                                                                                                     |
 | `util/css-selector.js`         | Checks that a step's CSS selector parses. The tour runner gives an unparseable one no element instead of throwing, and the property panel warns about one typed in.                                                                                                                                                             |
@@ -317,6 +324,7 @@ src/
 │   ├── tour-editor.js        # Edit mode modal editor
 │   ├── step-drag.js          # Dragging of steps in the tour editor
 │   ├── confirm-discard.js    # Unsaved-changes confirmation dialog
+│   ├── keyboard-guard.js     # Keeps keys from Sense while the editor or a dialog is open
 │   ├── markdown-editor-dialog.js # Property panel's Markdown editor dialog
 │   └── markdown-toolbar.js   # Tabbed Write/Preview Markdown editor
 └── util/

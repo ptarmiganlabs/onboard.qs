@@ -92,6 +92,7 @@ onboard.qs/
     │   ├── tour-editor.js    # Full-screen modal editor (3-panel layout)
     │   ├── step-drag.js      # Dragging of steps in the tour editor
     │   ├── confirm-discard.js # Unsaved-changes confirmation dialog
+    │   ├── keyboard-guard.js # Keeps keys from Sense while the editor or a dialog is open
     │   ├── markdown-editor-dialog.js # Property panel's Markdown editor dialog
     │   └── markdown-toolbar.js # Tabbed Write/Preview Markdown editor
     └── util/

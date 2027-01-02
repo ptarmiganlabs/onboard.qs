@@ -218,10 +218,22 @@ async function leftovers() {
         await new Promise((resolve) => setTimeout(resolve, 50));
         return window.frames_ - before;
     });
-    return { listeners: listeners.map(({ type }) => type), frames };
+    const types = listeners.map(({ type }) => type);
+    // Without the ones that keep keys from Sense for as long as the editor is
+    // open (#415), one of each. They have to go with it
+    if ((await look()).open) {
+        for (const type of KEYS_HELD) {
+            const index = types.indexOf(type);
+            assert.notEqual(index, -1, `the editor listens for ${type}`);
+            types.splice(index, 1);
+        }
+    }
+    return { listeners: types, frames };
 }
 
 const NOTHING = { listeners: [], frames: 0 };
+/** What src/ui/keyboard-guard.js listens for. */
+const KEYS_HELD = ['keydown', 'keypress', 'keyup', 'cut', 'copy', 'paste', 'beforeinput', 'blur'];
 
 test('a step can be dragged to every place in the list, and is selected there', async (t) => {
     if (unavailable) return t.skip(unavailable);
@@ -505,10 +517,6 @@ test('Esc cancels the drag and not the editor, also while the key is held', asyn
     // With a change, so that closing would ask
     await dragTo(3, await pointIn(0, 0.25));
     await page.mouse.up();
-    await page.evaluate(() => {
-        // So that a press on a row leaves the focus in the editor, where Esc closes it
-        document.querySelector('.onboard-qs-editor').tabIndex = -1;
-    });
     await dragTo(0, await pointIn(2, 0.75));
     await page.keyboard.down('Escape');
     await page.keyboard.down('Escape'); // Puppeteer sends the second as a repeat
@@ -538,9 +546,6 @@ test('Esc cancels the drag and not the editor, also while the key is held', asyn
 test('Esc on a press that is no drag yet closes the editor as before', async (t) => {
     if (unavailable) return t.skip(unavailable);
     await openEditor(makeSteps(4));
-    await page.evaluate(() => {
-        document.querySelector('.onboard-qs-editor').tabIndex = -1;
-    });
     const { x, y } = await pointIn(0);
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -705,6 +710,8 @@ test('if the list is drawn again or the editor goes away during a drag, the drag
             }
             await page.evaluate(happen);
             await nextFrame();
+            // The keys go back to the page at the next one pressed
+            if (what === 'removed') await page.keyboard.press('Shift');
             if (isDrag) assert.equal((await look()).dragging, false, what);
             if (!open && isDrag)
                 assert.deepEqual(await leftovers(), NOTHING, `${what}, button down`);
