@@ -1338,8 +1338,9 @@ export function selectionApp({
      *
      * Its layout is one object, updated by each answer, and given again without
      * asking the engine until the client has heard of a change. Soft patches
-     * are on top of its properties. When they are cleared and applied in one
-     * go, the engine can do the last one first: here it always does.
+     * are on top of its properties. Calls that are sent together with them, the
+     * engine can do in another order. Here it always does: what is read gives
+     * the definition from before the patches, and clearing them is done last.
      *
      * @param {string} id - Its ID.
      * @param {object} properties - Its properties.
@@ -1348,7 +1349,9 @@ export function selectionApp({
     function sessionObject(id, properties) {
         let patched = {};
         let found = null;
-        let heard = -1;
+        let heard = null;
+        let defined = 0;
+        const current = () => `${version} ${defined}`;
         const layout = {};
         const definition = () => ({ ...properties, ...patched });
         const inObject = (call) =>
@@ -1357,9 +1360,14 @@ export function selectionApp({
             const { qStateName = DEFAULT, qDef } = definition().qListObjectDef;
             return controls(qStateName, fieldOf(qDef.qFieldDefs[0]), 'selectListObjectValues');
         };
+        const partOf = (name) => {
+            const part = definition()[name];
+            if (!part) throw engineError(-32602, 'Sub object path not found');
+            return part;
+        };
         const getLayout = async () => {
-            if (heard === version) return layout;
-            const now = version;
+            if (heard === current()) return layout;
+            const now = current();
             const given = await read(`layout of ${purposeOf(definition())}`, () => {
                 const result = layoutFor(definition());
                 if (found) result.qListObject.qSize.qcy = found.size;
@@ -1374,44 +1382,46 @@ export function selectionApp({
             getLayout: () => inObject(getLayout),
             applyPatches: (patches, isSoft) =>
                 inObject(async () => {
-                    await read('applyPatches', () => {
+                    const added = await read('applyPatches', () => {
                         // That would be a change that the user can undo in edit mode
                         if (!isSoft) throw engineError(5, 'Access denied');
-                        for (const { qOp, qPath, qValue } of patches) {
+                        return patches.map(({ qOp, qPath, qValue }) => {
                             if (qOp !== 'add') throw engineError(8, 'Invalid parameters');
-                            patched[qPath.slice(1)] = JSON.parse(qValue);
-                        }
+                            return [qPath.slice(1), JSON.parse(qValue)];
+                        });
                     });
-                    heard = -1;
+                    Object.assign(patched, Object.fromEntries(added));
+                    defined += 1;
                 }),
             clearSoftPatches: () =>
                 inObject(async () => {
                     await read('clearSoftPatches', () => {});
+                    await null;
                     patched = {};
                     found = null;
-                    heard = -1;
+                    defined += 1;
                 }),
             getListObjectData: (_path, pages) =>
                 inObject(() =>
                     read('getListObjectData', () =>
-                        cutPages(listCells(definition().qListObjectDef), pages)
+                        cutPages(listCells(partOf('qListObjectDef')), pages)
                     )
                 ),
             getHyperCubeData: (_path, pages) =>
                 inObject(() =>
                     read('getHyperCubeData', () =>
-                        cutPages(cubeCells(definition().qHyperCubeDef), pages)
+                        cutPages(cubeCells(partOf('qHyperCubeDef')), pages)
                     )
                 ),
             searchListObjectFor: (_path, search) =>
                 inObject(async () => {
                     await read('searchListObjectFor', () => {
                         found = findAsTyped(
-                            fieldOf(definition().qListObjectDef.qDef.qFieldDefs[0]),
+                            fieldOf(partOf('qListObjectDef').qDef.qFieldDefs[0]),
                             search
                         );
                     });
-                    heard = -1;
+                    defined += 1;
                     return true;
                 }),
             selectListObjectValues: (_path, ...args) => inObject(() => calls().pick(...args)),

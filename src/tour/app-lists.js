@@ -26,8 +26,8 @@ const sorted = (names) =>
  * @template T
  * @param {object} app - The app.
  * @param {object} definition - Properties of the object that gives the list.
- * @param {(layout: object|undefined) => T} pick - Takes what is wanted out of that object's layout,
- *   which must not be used later.
+ * @param {(layout: object) => T} pick - Takes what is wanted out of that object's layout, which must
+ *   not be used later. Fails if the layout doesn't have the list, so that it is asked for again.
  *
  * @returns {Promise<T>} What is wanted.
  */
@@ -48,7 +48,7 @@ export async function listVariables(app) {
         return await readList(
             app,
             { qInfo: { qType: 'VariableList' }, qVariableListDef: { qType: 'variable' } },
-            (layout) => sorted((layout?.qVariableList?.qItems || []).map((item) => item?.qName))
+            (layout) => sorted((layout.qVariableList.qItems || []).map((item) => item?.qName))
         );
     } catch (err) {
         logger.warn('Could not list the variables in the app:', err);
@@ -71,7 +71,7 @@ export async function listFields(app) {
             { qInfo: { qType: 'FieldList' }, qFieldListDef: { qShowDerivedFields: true } },
             (layout) =>
                 sorted(
-                    (layout?.qFieldList?.qItems || []).flatMap((item) => [
+                    (layout.qFieldList.qItems || []).flatMap((item) => [
                         item?.qName,
                         ...(item?.qDerivedFieldData?.qDerivedFieldLists || []).flatMap((calendar) =>
                             (calendar?.qFieldDefs || []).map((field) => field?.qName)
@@ -111,7 +111,7 @@ export async function listBookmarks(app) {
                 qBookmarkListDef: { qType: 'bookmark', qData: { title: '/qMetaDef/title' } },
             },
             (layout) =>
-                (layout?.qBookmarkList?.qItems || [])
+                (layout.qBookmarkList.qItems || [])
                     .filter((item) => typeof item?.qInfo?.qId === 'string')
                     .map((item) => ({
                         id: item.qInfo.qId,

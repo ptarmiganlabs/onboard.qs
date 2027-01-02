@@ -143,18 +143,27 @@ function readersOf(app) {
 }
 
 /**
+ * The turn of a question to use an object.
+ *
+ * @typedef {object} Turn
+ * @property {() => boolean} end - Ends it. Gives false if it was over already.
+ * @property {Promise<void>} over - Resolves once it is over, also if that is because it took too long.
+ */
+
+/**
  * Wait until an object can be used.
  *
  * @param {Readers} readers - What is kept for the app.
  *
- * @returns {Promise<() => boolean>} Ends the turn. It answers false if the turn was over already,
- *   because it took too long.
+ * @returns {Promise<Turn>} The turn.
  */
 async function startTurn(readers) {
     if (readers.turns < MAX_READERS) readers.turns += 1;
     else await new Promise((resolve) => readers.waiting.push(resolve));
     let isOver = false;
     let timer = null;
+    let tell = null;
+    const over = new Promise((resolve) => (tell = resolve));
     /**
      * End the turn, and give it to the next in line.
      *
@@ -164,13 +173,14 @@ async function startTurn(readers) {
         if (isOver) return false;
         isOver = true;
         clearTimeout(timer);
+        tell();
         const next = readers.waiting.shift();
         if (next) next();
         else readers.turns -= 1;
         return true;
     };
     timer = setTimeout(end, TURN_MS);
-    return end;
+    return { end, over };
 }
 
 /**
@@ -241,26 +251,27 @@ async function define(reader, definition) {
  * Empty an object, and only then let the next question use it. Measured on
  * Qlik Sense 2026-05: of two such calls sent together, the engine sometimes
  * does the last one first, and would empty the object after it was defined.
+ * An object that isn't empty before its turn is over is removed.
  *
  * @param {object} app - The app.
  * @param {Reader|null} reader - The object, if there is one.
  * @param {boolean} isGood - Whether it can be used again: not after a failure.
- * @param {() => boolean} endTurn - Ends the turn.
+ * @param {Turn} turn - The question's turn.
  *
  * @returns {Promise<void>} Resolves once the next question has its turn.
  */
-async function release(app, reader, isGood, endTurn) {
+async function release(app, reader, isGood, turn) {
     let isEmpty = false;
     try {
         if (isGood) {
-            await reader.object.clearSoftPatches();
+            await Promise.race([reader.object.clearSoftPatches(), turn.over]);
             isEmpty = true;
         }
     } catch (err) {
         logger.debug('Could not empty a session object:', err);
     }
     // After a turn that took too long, others are kept instead of this one
-    if (endTurn() && isEmpty) readersOf(app).idle.push(Object.assign(reader, { isUsed: true }));
+    if (turn.end() && isEmpty) readersOf(app).idle.push(Object.assign(reader, { isUsed: true }));
     else if (reader) removeObject(app, reader.object);
 }
 
@@ -274,15 +285,17 @@ async function release(app, reader, isGood, endTurn) {
  * @template T
  * @param {object} app - The app.
  * @param {object} definition - The object's properties.
- * @param {(object: object) => Promise<T>} ask - Asks the object. It must not return the layout or
- *   parts of it: the Sense client changes those when the object is used again.
+ * @param {(object: object) => Promise<T>} ask - Asks the object. It has to fail if the layout
+ *   doesn't have the part that belongs to the definition: the engine answers a patch that it can't
+ *   read as if it had been done. It must not return the layout or parts of it: the Sense client
+ *   changes those when the object is used again.
  *
  * @returns {Promise<T>} What it answers.
  */
 export async function askSessionObject(app, definition, ask) {
     const readers = readersOf(app);
     if (readers.areRefused) return askNewObject(app, definition, ask);
-    const endTurn = await startTurn(readers);
+    const turn = await startTurn(readers);
     let reader = null;
     let isGood = false;
     try {
@@ -300,7 +313,7 @@ export async function askSessionObject(app, definition, ask) {
         readers.areRefused = true;
     } finally {
         // Not awaited: the answer is there
-        release(app, reader, isGood, endTurn);
+        release(app, reader, isGood, turn);
     }
     return askNewObject(app, definition, ask);
 }

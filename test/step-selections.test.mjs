@@ -2075,18 +2075,21 @@ test('lists of an app that gives odd answers, or none, do not stop the editor', 
     });
     assert.deepEqual(await runner.listFields(app), ['A']);
     assert.deepEqual(await runner.listBookmarks(app), [{ id: 'b1', title: 'T', published: false }]);
-    app.createSessionObject = async () => ({ id: 'x', getLayout: async () => undefined });
-    assert.deepEqual(await runner.listFields(app), []);
-    assert.deepEqual(await runner.listBookmarks(app), []);
     assert.deepEqual(takeWarnings(), []);
 
-    app.createSessionObject = async () => {
-        throw new Error('no connection');
-    };
-    assert.deepEqual(await runner.listFields(app), []);
-    // Not an empty list: then a bookmark that a step has would seem to be gone
-    assert.equal(await runner.listBookmarks(app), null);
-    assert.equal(takeWarnings().length, 2);
+    for (const create of [
+        async () => ({ id: 'x', getLayout: async () => undefined }),
+        async () => ({ id: 'x', getLayout: async () => ({}) }),
+        async () => {
+            throw new Error('no connection');
+        },
+    ]) {
+        app.createSessionObject = create;
+        assert.deepEqual(await runner.listFields(app), []);
+        // Not an empty list: then a bookmark that a step has would seem to be gone
+        assert.equal(await runner.listBookmarks(app), null);
+        assert.equal(takeWarnings().length, 2);
+    }
 });
 
 test('a bookmark with saved chart layout is told from one without', async () => {
@@ -2255,6 +2258,111 @@ test('one is not used again before the engine has emptied it, and the answer doe
     assert.equal(await ask(listOf('Region')), 'qListObject');
     await settle();
     assert.deepEqual(objectCounts(), { Reader: 2 });
+});
+
+test('the engine answers a read that is sent together with a definition from before it', async () => {
+    // So a question may only be asked once the definition has been answered
+    const object = await app.createSessionObject({ qInfo: { qType: 'Reader' } });
+    const define = (name, value) =>
+        object.applyPatches(
+            [{ qOp: 'add', qPath: `/${name}`, qValue: JSON.stringify(value) }],
+            true
+        );
+    const keys = async () => Object.keys(await object.getLayout()).join();
+    const page = () =>
+        object.getListObjectData('/qListObjectDef', [{ qTop: 0, qWidth: 1, qHeight: 9 }]);
+    const [, early, refused] = await Promise.allSettled([
+        define('qListObjectDef', listOf('Product').qListObjectDef),
+        keys(),
+        page(),
+    ]);
+    assert.equal(early.value, '');
+    assert.match(refused.reason.message, /Sub object path not found/);
+    assert.equal(await keys(), 'qListObject');
+    await Promise.all([
+        object.clearSoftPatches(),
+        define('qSelectionObjectDef', BAR.qSelectionObjectDef),
+    ]);
+    assert.equal(await keys(), '', 'emptied last');
+});
+
+/**
+ * Let the engine ignore some definitions of session objects, but answer as if
+ * it hadn't. It does that with a patch that it can't read.
+ *
+ * @param {(count: number) => boolean} isIgnored - Whether to, for a definition, by its number.
+ * @returns {() => number} Gives how many have been ignored.
+ */
+function ignoreDefinitions(isIgnored) {
+    const { createSessionObject } = app;
+    let count = 0;
+    let ignored = 0;
+    app.createSessionObject = async (properties) => {
+        const object = await createSessionObject(properties);
+        return {
+            ...object,
+            applyPatches: async (...args) => {
+                count += 1;
+                if (!isIgnored(count)) return object.applyPatches(...args);
+                ignored += 1;
+                return undefined;
+            },
+        };
+    };
+    return () => ignored;
+}
+
+test('a list that is missing from an answer does not count as an empty one', async () => {
+    for (const list of [runner.listVariables, runner.listFields, runner.listBookmarks]) {
+        useApp();
+        app.saveBookmark('b1', { title: 'West' });
+        const names = await list(app);
+        assert.ok(names.length > 0);
+        useApp();
+        app.saveBookmark('b1', { title: 'West' });
+        const ignored = ignoreDefinitions((count) => count <= 2);
+        assert.deepEqual(await list(app), names);
+        assert.equal(ignored(), 2);
+        await settle();
+        assert.deepEqual(objectCounts(), { Reader: 1 }, 'the objects that failed are removed');
+        assert.deepEqual(takeWarnings(), []);
+    }
+});
+
+test('actions do the same if the engine ignores a definition now and then', async () => {
+    for (const [name, [action, after]] of Object.entries(ACTIONS)) {
+        runner.reset();
+        useApp();
+        selectAsUser();
+        app.saveBookmark('b1', {
+            select: { Year: ['2024', '2026'] },
+            compare: { Product: ['Hats'] },
+            locked: ['Year'],
+        });
+        const ignored = ignoreDefinitions((count) => count % 3 === 1);
+        await startWith(action);
+        assert.deepEqual(app.selected(), after, name);
+        await close();
+        assert.deepEqual(app.selected(), USERS, name);
+        assert.ok(ignored() > 1, name);
+        assert.deepEqual(takeWarnings(), []);
+    }
+});
+
+test('an object that is not emptied in time is removed', async () => {
+    await withFakeTimers(async () => {
+        const never = app.holdAnswers('clearSoftPatches');
+        await ask(BAR);
+        await settle();
+        never.stop();
+        mock.timers.tick(runner.TURN_MS - 1);
+        await settle();
+        assert.equal(app.objects.size, 1);
+        mock.timers.tick(1);
+        await settle();
+        assert.equal(app.objects.size, 0);
+        assert.equal(await ask(BAR), 'qSelectionObject');
+    });
 });
 
 test('questions asked at the same time get an object each, two at a time and in order', async () => {
