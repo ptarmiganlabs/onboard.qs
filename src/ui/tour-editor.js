@@ -42,7 +42,7 @@ import {
     whenTourEndsApplies,
 } from '../tour/when-tour-ends';
 import { bookmarkChangesLayout, listBookmarks, listFields, listVariables } from '../tour/app-lists';
-import { withRetries } from '../tour/engine-calls';
+import { isNotFound, withRetries } from '../tour/engine-calls';
 import {
     SEEN_SCOPE_APP,
     SEEN_SCOPE_HELP,
@@ -974,9 +974,22 @@ async function drawTourEditor(
     // Attach top-level listeners
     // Save button
     // When the tours weren't saved, the editor stays open, with the edits, and
-    // says why.
+    // says why. If the object was deleted behind the editor, Save looks it up
+    // again by ID so an Undo that brought it back lets Save work (#420).
+    let currentModel = model;
     overlay.querySelector('.onboard-qs-editor__save')?.addEventListener('click', async () => {
-        const result = await saveToModel(model, layout, tours, readOnly);
+        const result = await saveToModel(currentModel, layout, tours, readOnly, {
+            app,
+            objectId,
+            /**
+             * Remember the fresh handle returned after an Undo.
+             *
+             * @param {object} nextModel - New Enigma model handle for the object.
+             */
+            onModel: (nextModel) => {
+                currentModel = nextModel;
+            },
+        });
         if (result === 'saved') {
             closeEditor();
             return;
@@ -988,10 +1001,7 @@ async function drawTourEditor(
             message.setAttribute('role', 'alert');
             overlay.querySelector('.onboard-qs-editor__header').after(message);
         }
-        message.textContent =
-            result === 'linked'
-                ? 'Not saved: this object is linked to a master item. Edit its tours on the master item, in Master items.'
-                : "Not saved: the tours couldn't be written to the object. Your changes are still here; try Save again.";
+        message.textContent = saveErrorText(result);
     });
 
     // -- Dirty check helper --
@@ -1078,22 +1088,97 @@ async function drawTourEditor(
 }
 
 /**
+ * Message shown in the tour editor when Save didn't save.
+ *
+ * @param {'linked'|'missing'|'failed'} result - Why saveToModel() didn't save.
+ *
+ * @returns {string} Plain text message for the user.
+ */
+function saveErrorText(result) {
+    if (result === 'linked') {
+        return 'Not saved: this object is linked to a master item. Edit its tours on the master item, in Master items.';
+    }
+    if (result === 'missing') {
+        return 'Not saved: this object is no longer in the app (it may have been deleted). Your changes are still here. Use Export to save them to a file. If you undo the deletion, try Save again — or export the tours, open the editor on the object again, and import them.';
+    }
+    return "Not saved: the tours couldn't be written to the object. Your changes are still here; try Save again.";
+}
+
+/**
+ * Look up the object again when the handle the editor opened with fails
+ * as gone (#420). Sense's Undo puts the object back under the same ID
+ * with a new handle, so this only returns one when the object exists again.
+ *
+ * @param {object} [app] - Enigma app with getObject().
+ * @param {string} [objectId] - ID of the object being edited.
+ * @param {object} previousModel - The handle that just failed.
+ *
+ * @returns {Promise<object|null>} The current handle if it is a different one, or null.
+ */
+async function reopenObject(app, objectId, previousModel) {
+    if (!objectId || typeof app?.getObject !== 'function') return null;
+    try {
+        const nextModel = await app.getObject(objectId);
+        if (!nextModel || nextModel === previousModel) return null;
+        return nextModel;
+    } catch (err) {
+        if (isNotFound(err)) return null;
+        throw err;
+    }
+}
+
+/**
+ * Check whether an error means the object handle is gone, either with the
+ * engine's not-found code, Sense's wrapper under `.error`, or enigma.js's
+ * closed-handle message.
+ *
+ * @param {unknown} err - Error thrown by model.getProperties() or model.setProperties().
+ *
+ * @returns {boolean} True when the object handle itself is gone or not found.
+ */
+function isObjectGone(err) {
+    return isNotFound(err) || /Object is invalidated|Invalid handle/i.test(err?.message || '');
+}
+
+/**
  * Save tour configuration back to the Qlik model.
+ *
+ * If saving fails because the object handle is gone and `options.app` and
+ * `options.objectId` are provided, tries fetching the object again by ID so
+ * that saving still works after Sense's Undo brings it back (#420).
  *
  * @param {object} model - Enigma model.
  * @param {object} layout - Current layout.
  * @param {Array} tours - Modified tours array.
  * @param {boolean} [readOnly] - Whether the editor showed the tours read-only, as a linked copy's.
- * @returns {Promise<'saved'|'linked'|'failed'>} Whether the tours were saved, or why not.
+ * @param {object} [options] - Optional recovery settings.
+ * @param {object} [options.app] - Enigma app with getObject(), to look up the object again.
+ * @param {string} [options.objectId] - ID of the object being edited.
+ * @param {(nextModel: object) => void} [options.onModel] - Called when a new handle is found for the object.
+ * @returns {Promise<'saved'|'linked'|'missing'|'failed'>} Whether the tours were saved, or why not.
  */
-export async function saveToModel(model, layout, tours, readOnly = false) {
+export async function saveToModel(
+    model,
+    layout,
+    tours,
+    readOnly = false,
+    { app, objectId, onModel } = {}
+) {
     const linkedWarning = 'Tours not saved: the object is linked to a master item (#375)';
     if (readOnly || layout.qExtendsId) {
         logger.warn(linkedWarning);
         return 'linked';
     }
-    try {
-        const props = await model.getProperties();
+
+    /**
+     * Try writing the tours to a single object handle.
+     *
+     * @param {object} targetModel - Enigma model handle to read and write.
+     *
+     * @returns {Promise<'saved'|'linked'>} Result when the call succeeds or finds a linked copy.
+     */
+    const writeTo = async (targetModel) => {
+        const props = await targetModel.getProperties();
         if (props.qExtendsId) {
             logger.warn(linkedWarning);
             return 'linked';
@@ -1131,16 +1216,49 @@ export async function saveToModel(model, layout, tours, readOnly = false) {
         wrapExpressions(toursToSave);
         props.tours = toursToSave;
         // Apply imported theme if present
+        let importedTheme = null;
         if (layout._importedTheme) {
-            props.theme = { ...props.theme, ...layout._importedTheme };
+            importedTheme = layout._importedTheme;
+            props.theme = { ...props.theme, ...importedTheme };
+        }
+        await targetModel.setProperties(props);
+        if (importedTheme) {
             delete layout._importedTheme;
         }
-        await model.setProperties(props);
         logger.info('Tours saved to model');
         return 'saved';
+    };
+
+    try {
+        return await writeTo(model);
     } catch (e) {
-        logger.error('Failed to save tours:', e);
-        return 'failed';
+        if (!isObjectGone(e)) {
+            logger.error('Failed to save tours:', e);
+            return 'failed';
+        }
+        let nextModel;
+        try {
+            nextModel = await reopenObject(app, objectId, model);
+        } catch (lookupErr) {
+            logger.error('Failed to look up object while saving tours:', lookupErr);
+            return 'failed';
+        }
+        if (!nextModel) {
+            logger.error('Failed to save tours — object no longer exists:', e);
+            return 'missing';
+        }
+        try {
+            const result = await writeTo(nextModel);
+            onModel?.(nextModel);
+            return result;
+        } catch (retryErr) {
+            if (isObjectGone(retryErr)) {
+                logger.error('Failed to save tours — object no longer exists:', retryErr);
+                return 'missing';
+            }
+            logger.error('Failed to save tours:', retryErr);
+            return 'failed';
+        }
     }
 }
 

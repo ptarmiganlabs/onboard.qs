@@ -826,6 +826,149 @@ for (const why of ['linked', 'failed']) {
     });
 }
 
+test('when Save finds the object deleted, it says so and suggests Export, and saves again after Undo (#420)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    page = await browser.newPage();
+    await page.setContent('<!DOCTYPE html><html><body></body></html>');
+    await page.addScriptTag({ content: bundle });
+    try {
+        await page.evaluate(async () => {
+            window.saved = [];
+            window.objectRestored = false;
+            const notFound = () => Object.assign(new Error('Object not found'), { code: 2 });
+            const staleModel = {
+                getProperties: async () => ({
+                    qInfo: { qId: 'obj1' },
+                    tours: [{ tourId: 'news', tourName: 'News', steps: [] }],
+                }),
+                setProperties: async () => {
+                    throw notFound();
+                },
+            };
+            const restoredModel = {
+                getProperties: async () => ({ qInfo: { qId: 'obj1' } }),
+                setProperties: async (props) => window.saved.push(props),
+            };
+            const app = {
+                getObject: async (id) => {
+                    if (id !== 'obj1' || !window.objectRestored) throw notFound();
+                    return restoredModel;
+                },
+            };
+            await window.onboardEditor.openTourEditor({
+                layout: {
+                    qInfo: { qId: 'obj1' },
+                    tours: [{ tourId: 'news', tourName: 'News', steps: [] }],
+                },
+                model: staleModel,
+                app,
+                sheetObjects: [],
+            });
+        });
+
+        await page.evaluate(() => {
+            const name = document.querySelector('.onboard-qs-editor__tour-name-input');
+            name.value = 'Edited before delete';
+            name.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+
+        // Object is deleted behind the editor: Save reports it gone and suggests Export
+        await page.click('.onboard-qs-editor__save');
+        await page.waitForSelector('.onboard-qs-editor__save-error');
+        const missing = await page.evaluate(() => ({
+            open: !!document.getElementById('onboard-qs-editor-overlay'),
+            name: document.querySelector('.onboard-qs-editor__tour-name-input').value,
+            message: document.querySelector('.onboard-qs-editor__save-error').textContent,
+        }));
+        assert.equal(missing.open, true);
+        assert.equal(missing.name, 'Edited before delete');
+        assert.match(missing.message, /no longer in the app/i);
+        assert.match(missing.message, /Export/);
+
+        // Export still writes the complete edited tour while the object is gone
+        await page.click('.onboard-qs-editor__export');
+        await page.waitForSelector('.onboard-qs-export-dialog');
+        const exported = await page.evaluate(async () => {
+            const original = URL.createObjectURL;
+            let blob;
+            URL.createObjectURL = (b) => {
+                blob = b;
+                return 'about:blank#';
+            };
+            const stop = (e) => e.preventDefault();
+            document.addEventListener('click', stop, true);
+            document.querySelector('.onboard-qs-export-dialog__confirm').click();
+            document.removeEventListener('click', stop, true);
+            URL.createObjectURL = original;
+            return JSON.parse(await blob.text());
+        });
+        assert.equal(exported.tours.length, 1);
+        assert.equal(exported.tours[0].tourName, 'Edited before delete');
+
+        // Sense's Undo puts the object back under the same ID with a new handle: Save works again
+        await page.evaluate(() => {
+            window.objectRestored = true;
+        });
+        await page.click('.onboard-qs-editor__save');
+        await page.waitForFunction(() => window.saved.length > 0);
+        const afterUndo = await page.evaluate(() => ({
+            open: !!document.getElementById('onboard-qs-editor-overlay'),
+            savedName: window.saved[0].tours[0].tourName,
+        }));
+        assert.deepEqual(afterUndo, { open: false, savedName: 'Edited before delete' });
+    } finally {
+        await page.close();
+    }
+});
+
+test('saveToModel treats not-found, Sense-wrapped not-found, and invalidated handles as missing (#420)', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    page = await browser.newPage();
+    await page.setContent('<!DOCTYPE html><html><body></body></html>');
+    await page.addScriptTag({ content: bundle });
+    try {
+        const results = await page.evaluate(async () => {
+            const tours = [{ tourId: 'news', tourName: 'News', steps: [] }];
+            const run = async (err) => {
+                const stale = {
+                    getProperties: async () => {
+                        throw err;
+                    },
+                };
+                const app = {
+                    getObject: async () => {
+                        throw Object.assign(new Error('Object not found'), { code: 2 });
+                    },
+                };
+                return window.onboardEditor.saveToModel(
+                    stale,
+                    { qInfo: { qId: 'obj1' } },
+                    tours,
+                    false,
+                    {
+                        app,
+                        objectId: 'obj1',
+                    }
+                );
+            };
+            return {
+                enigmaCode: await run(Object.assign(new Error('Object not found'), { code: 2 })),
+                senseWrapped: await run({ error: { code: 2 } }),
+                invalidated: await run(new Error('Object is invalidated')),
+                otherError: await run(new Error('Engine session closed')),
+            };
+        });
+        assert.deepEqual(results, {
+            enigmaCode: 'missing',
+            senseWrapped: 'missing',
+            invalidated: 'missing',
+            otherError: 'failed',
+        });
+    } finally {
+        await page.close();
+    }
+});
+
 for (const [locale, expected] of [
     ['sv-SE', ['Nästa', 'Föregående', 'Klar', '{{current}} av {{total}}']],
     ['pt-BR', ['Next', 'Previous', 'Done', '{{current}} of {{total}}']],
