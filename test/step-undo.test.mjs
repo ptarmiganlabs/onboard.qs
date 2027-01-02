@@ -716,3 +716,52 @@ test('what the log could not put back is tried again, with the oldest state', as
     assert.equal(await log.putBack(), true);
     assert.deepEqual(done, ['before step 2', 'before step 1']);
 });
+
+test('a change that is taken back is not undone, and the others of the same thing are', async () => {
+    const log = runner.createUndoLog('Test');
+    const done = [];
+    const change = (key, state) => ({ key, name: key, putBack: async () => done.push(state) });
+    const takeFirst = log.note(0, change('a', 'a before step 0'));
+    const takeSecond = log.note(1, change('a', 'a before step 1'));
+    log.note(1, change('a', 'a during step 1'));
+    const takeOther = log.note(1, change('b', 'b before step 1'));
+    takeOther();
+    takeSecond();
+    // Once more does no harm
+    takeSecond();
+    assert.equal(await log.putBack(1), true);
+    assert.deepEqual(done.splice(0), ['a during step 1']);
+    takeFirst();
+    assert.equal(await log.putBack(), true);
+    assert.deepEqual(done, []);
+});
+
+test('two changes that look the same are taken back one at a time', async () => {
+    const log = runner.createUndoLog('Test');
+    let undone = 0;
+    const change = { key: 'a', name: 'a', putBack: async () => (undone += 1) };
+    const takeFirst = log.note(0, change);
+    const takeSecond = log.note(0, change);
+    takeFirst();
+    await log.putBack();
+    assert.equal(undone, 1);
+    log.note(0, change);
+    takeSecond();
+    await log.putBack();
+    assert.equal(undone, 2);
+});
+
+test('a change can be taken back while it is being undone', async () => {
+    const log = runner.createUndoLog('Test');
+    let fail;
+    const putBack = () => new Promise((_resolve, reject) => (fail = reject));
+    const take = log.note(1, { key: 'a', name: 'thing a', putBack });
+    const undoing = log.putBack(1);
+    take();
+    fail(new Error('not now'));
+    assert.equal(await undoing, false);
+    // Nothing is left for the end of the tour to try again
+    fail = null;
+    assert.equal(await log.putBack(), true);
+    assert.equal(fail, null);
+});

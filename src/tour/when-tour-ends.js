@@ -44,7 +44,7 @@ export const WHEN_TOUR_ENDS_OPTIONS = [
 
 /** Help text for "When the tour ends", in both editors. */
 export const WHEN_TOUR_ENDS_HELP =
-    'What happens to the variables that the tour set in its step actions. ' +
-    'Put back everything the tour changed: each of them gets the value or formula it had before the tour, however the tour ends, also if the user has changed it during the tour. ' +
+    'What happens to the variables and selections that the tour changed in its step actions. ' +
+    'Put back everything the tour changed: variables get the value or formula, and all fields the selections, that they had before the tour changed them, however the tour ends, also if the user has changed them during the tour. ' +
     'Keep the changes: they stay as the tour left them, for a tour that ends with "now try it yourself". ' +
     'Previous undoes the step being left either way.';

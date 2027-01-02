@@ -760,10 +760,11 @@ export async function runTour(tourConfig, options = {}) {
              * Note a change the step is about to make.
              *
              * @param {import('./undo-log').Change} change - The change.
+             *
+             * @returns {() => void} Takes the note back.
              */
-            note: (change) => {
-                undoLog.note(configIndex, change);
-            },
+            note: (change) => undoLog.note(configIndex, change),
+            tourState,
         });
     };
 

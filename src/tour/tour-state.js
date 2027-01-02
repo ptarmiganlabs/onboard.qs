@@ -24,6 +24,7 @@
 
 import logger from '../util/logger';
 import { extensionState } from '../util/extension-state';
+import { FinalError, codeOf, isNotFound, withRetries } from './engine-calls';
 import { withTimeout } from './with-timeout';
 
 /** What the variables' names start with, unless the setting says otherwise. */
@@ -71,31 +72,6 @@ export const ANSWER_TIMEOUT_MS = 5000;
  * @type {number}
  */
 export const SETTLE_MS = 2000;
-
-/**
- * How long to wait before each new try of a call that failed, in milliseconds.
- * Two objects that create their variables at the same time can make the engine
- * drop each other's calls more than once.
- *
- * @type {number[]}
- */
-export const RETRY_PAUSES_MS = [0, 50, 100, 200];
-
-/**
- * The error codes for a variable that isn't there: the engine's own
- * (LOCERR_GENERIC_NOT_FOUND), and the one enigma.js has for it.
- *
- * @type {number[]}
- */
-const NOT_FOUND_CODES = [2, -2];
-
-/**
- * The error codes of an answer that another try won't change: no access
- * (LOCERR_GENERIC_ACCESS_DENIED), and no such variable.
- *
- * @type {number[]}
- */
-const FINAL_CODES = [5, ...NOT_FOUND_CODES];
 
 /** Between the parts of the state text: the control character "unit separator". */
 const SEPARATOR = '\u001f';
@@ -193,46 +169,9 @@ export function describeTourState(setting) {
 }
 
 /**
- * The engine's code for an error.
- *
- * @param {object|null|undefined} err - The error. enigma.js gives the code on it, Sense's own wrapper under .error.
- *
- * @returns {number|undefined} The code, if there is one.
- */
-const codeOf = (err) => err?.code ?? err?.error?.code;
-
-/**
- * Do something, and try again a few times if it fails. The engine drops a
- * call it is working on when something is set or selected meanwhile.
- *
- * @template T
- * @param {() => Promise<T>} work - Starts the work.
- *
- * @returns {Promise<T>} What the work gives. Rejects if the last try fails, or at once with an
- *   answer that another try won't change.
- */
-async function withRetries(work) {
-    for (const pause of RETRY_PAUSES_MS) {
-        try {
-            return await work();
-        } catch (err) {
-            if (
-                err instanceof NameTakenError ||
-                err instanceof NotNeededError ||
-                FINAL_CODES.includes(codeOf(err))
-            ) {
-                throw err;
-            }
-        }
-        if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
-    }
-    return work();
-}
-
-/**
  * The error for a name that the app already uses for something of its own.
  */
-class NameTakenError extends Error {
+class NameTakenError extends FinalError {
     /**
      * Create the error.
      *
@@ -248,7 +187,7 @@ class NameTakenError extends Error {
  * The error for variables that nothing publishes in any more, because the
  * setting was changed before they were created.
  */
-class NotNeededError extends Error {}
+class NotNeededError extends FinalError {}
 
 /**
  * The engine ID given to a variable of ours, which tells it from the app's.
@@ -297,7 +236,7 @@ async function findOwn(app, name, attempt = withRetries) {
         // engine's own errors have positive codes, and say nothing about the
         // name: a dropped call, or no access
         const code = codeOf(err);
-        if (code > 0 && !NOT_FOUND_CODES.includes(code)) throw err;
+        if (code > 0 && !isNotFound(err)) throw err;
     }
     if (!variable) return null;
     const properties = await attempt(async () => variable.getProperties());
@@ -695,7 +634,7 @@ export function publishesTourState(app, objectId, setting) {
  * @param {string|null|undefined} objectId - ID of the Onboard.qs object it belongs to.
  * @param {object} [setting] - The object's `tourState`, used if the object hasn't been rendered.
  *
- * @returns {{ready: () => Promise<void>, publish: (step: PublishedStep) => boolean, answered: () => Promise<void>, end: () => void}|null}
+ * @returns {{ready: () => Promise<void>, publish: (step: PublishedStep) => boolean, holdsState: (name: string) => boolean, publishAgain: () => void, answered: () => Promise<void>, end: () => void}|null}
  *   Null if the object doesn't publish.
  */
 export function openTourState(app, objectId, setting) {
@@ -704,6 +643,8 @@ export function openTourState(app, objectId, setting) {
     const publisher = getPublisher(where.app, where.prefix);
     const owner = {};
     let waited = null;
+    // What publish() set last
+    let published = null;
     return {
         /**
          * Wait for the variables: up to READY_TIMEOUT_MS in all, however
@@ -729,8 +670,29 @@ export function openTourState(app, objectId, setting) {
         publish: (step) => {
             if (!publisher.isUsable()) return false;
             owners.set(publisher.key, owner);
-            publisher.set(stateText(step));
+            published = stateText(step);
+            publisher.set(published);
             return true;
+        },
+
+        /**
+         * Whether a variable is the one that holds the state published here. A
+         * bookmark saved with variable values can overwrite it. The formulas
+         * that read it are left alone by the engine.
+         *
+         * @param {string} name - The variable's name.
+         *
+         * @returns {boolean} True if it is.
+         */
+        holdsState: (name) =>
+            published !== null && publisher.isUsable() && name === variablesFor(where.prefix).state,
+
+        /**
+         * Publish the same step again, without waiting for the engine, unless
+         * something else has published since, or this one never did.
+         */
+        publishAgain: () => {
+            if (published !== null && owners.get(publisher.key) === owner) publisher.set(published);
         },
 
         /**

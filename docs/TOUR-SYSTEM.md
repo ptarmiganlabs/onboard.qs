@@ -73,7 +73,10 @@ classDiagram
     class Action {
         +string type
         +string variable
+        +string field
         +string value
+        +string bookmarkId
+        +string bookmarkName
     }
 
     class Widget {
@@ -181,9 +184,9 @@ sequenceDiagram
         opt The step has actions, and they are not in effect already
             loop Each action, in order
                 TR->>QE: checkExpression(), evaluate() [if the value is a formula]
-                TR->>QE: getVariableByName(), getRawContent(), getLayout() [unless it is a formula]
-                TR->>TR: Note the old value in the undo log
-                TR->>QE: setStringValue()
+                TR->>QE: Read what the action is about to change: the variable, or all selections
+                TR->>TR: Note it in the undo log
+                TR->>QE: Set the variable, change the selections or apply the bookmark
             end
         end
         opt The step was published
@@ -273,29 +276,44 @@ A step can change the app before it is shown. Its `actions` are a list, run in o
     "targetObjectId": "abc123",
     "actions": [
         { "type": "setVariable", "variable": "vMeasure", "value": "Sum(Margin)" },
-        { "type": "setVariable", "variable": "vYear", "value": "=Max({1} Year)" }
+        { "type": "selectValues", "field": "Region", "value": "North; South" }
     ],
     "waitForRedraw": true
 }
 ```
 
-| Module                    | What it does                                                                                                                                                                |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tour/step-actions.js`    | `runStepActions()` runs a step's actions, with one function per action type in `runners`. Also the panel's summary                                                          |
-| `tour/wait-for-redraw.js` | `waitForRedraw()` waits for the target object's new layout, and then until its DOM has been still for 250 ms. `waitForTarget()` waits for a target to be on the page at all |
-| `tour/undo-log.js`        | `createUndoLog()` remembers what the actions of one tour or preview changed, and puts it back                                                                               |
-| `tour/when-tour-ends.js`  | The tour setting **When the tour ends**: its values, and its texts in both editors                                                                                          |
-| `tour/step-preview.js`    | `prepareStepPreview()` does the same for one step, for the tour editor's preview                                                                                            |
-| `tour/variable-list.js`   | `listVariables()` gives the names the tour editor suggests, through a session object that is removed again                                                                  |
-| `tour/with-timeout.js`    | `withTimeout()` gives up on an engine call that doesn't answer                                                                                                              |
+Which fields an action has depends on its type. `ACTION_FIELDS` in `tour/step-actions.js` lists them, and the import goes by that list too:
 
-**Formulas.** A value starting with `=` is stored as plain text, not as a `qStringExpression`. The engine would evaluate that in the layout, before the step's turn, and the result would no longer say it came from a formula. `runStepActions()` evaluates it when the step is about to be shown, as Qlik's own button does. It calls `checkExpression()` first, because `evaluate()` returns the error message of a formula it can't parse as if it were the result, and that text would end up in the variable. The check gives no error message for a field the app doesn't have, but lists it in `qBadFieldNames`, and the action is then skipped too. Names of variables and master measures aren't listed there. The engine doesn't list a misspelt field in a set modifier, or in a formula with a `$(…)`, so such a formula is evaluated. A stored action value that is an expression object anyway, written through the engine API, is shown as `=text` in the editor, and saved that way.
+| `type`           | Fields                       | Label in the editor      | How it is carried out                                     |
+| ---------------- | ---------------------------- | ------------------------ | --------------------------------------------------------- |
+| `setVariable`    | `variable`, `value`          | Set variable             | The variable's `setStringValue()`                         |
+| `selectValues`   | `field`, `value`             | Select values in a field | `findValues()`, then the field's `lowLevelSelect()`       |
+| `selectMatching` | `field`, `value`             | Select matching values   | `findsAnything()`, then the field's `select()`            |
+| `clearField`     | `field`                      | Clear a field            | The field's `clear()`                                     |
+| `clearAll`       |                              | Clear all selections     | The app's `clearAll()`, which covers all alternate states |
+| `applyBookmark`  | `bookmarkId`, `bookmarkName` | Apply bookmark           | The app's `applyBookmark()`                               |
+
+A bookmark is applied by its ID, since names aren't unique. Its name is stored for the texts and warnings only.
+
+| Module                    | What it does                                                                                                                                                                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tour/step-actions.js`    | `runStepActions()` runs a step's actions, with one function per action type in `runners`. Also the panel's summary                                                                                                           |
+| `tour/wait-for-redraw.js` | `waitForRedraw()` waits for the target object's new layout, and then until its DOM has been still for 250 ms. `waitForTarget()` waits for a target to be on the page at all                                                  |
+| `tour/undo-log.js`        | `createUndoLog()` remembers what the actions of one tour or preview changed, and puts it back                                                                                                                                |
+| `tour/when-tour-ends.js`  | The tour setting **When the tour ends**: its values, and its texts in both editors                                                                                                                                           |
+| `tour/step-preview.js`    | `prepareStepPreview()` does the same for one step, for the tour editor's preview                                                                                                                                             |
+| `tour/selections.js`      | Reads the selections and puts them back, and finds the values an action is to select. See [Selections and bookmarks in step actions](#selections-and-bookmarks-in-step-actions)                                              |
+| `tour/engine-calls.js`    | `withRetries()` makes a call again that the engine dropped, and `askSessionObject()` asks something through a [session object that is kept](#selections-and-bookmarks-in-step-actions). Used by the tour state variables too |
+| `tour/app-lists.js`       | `listVariables()`, `listFields()` and `listBookmarks()` give what the tour editor can offer. `bookmarkChangesLayout()` says whether a bookmark was saved with chart layout                                                   |
+| `tour/with-timeout.js`    | `withTimeout()` gives up on an engine call that doesn't answer                                                                                                                                                               |
+
+**Formulas.** A value starting with `=` is stored as plain text, not as a `qStringExpression`. The engine would evaluate that in the layout, before the step's turn, and the result would no longer say it came from a formula. `runStepActions()` evaluates it when the step is about to be shown, as Qlik's own button does. It calls `checkExpression()` first, because `evaluate()` returns the error message of a formula it can't parse as if it were the result, and that text would end up in the variable, or be selected. The check gives no error message for a field the app doesn't have, but lists it in `qBadFieldNames`, and the action is then skipped too. Names of variables and master measures aren't listed there. The engine doesn't list a misspelt field in a set modifier, or in a formula with a `$(…)`, so such a formula is evaluated. A stored action value that is an expression object anyway, written through the engine API, is shown as `=text` in the editor, and saved that way.
 
 **When they run.** `move()` and the start of the tour both use `prepareStep()`. It runs the actions once the step to show is known, so a step hidden by its show condition runs none. With `reevaluateEachStep` on, it then reads the tour again, and the step shows the text its own actions gave it. After a wait for a redraw it reads the tour once more, for a selection made in the meantime. A step that hides itself that way is still shown, since its actions have already been run. The first step's actions run before `drive()`. A step that `refreshRunningTour()` shows again runs none.
 
 `runTour()` keeps the positions of the steps whose changes are in effect in `inEffect`: their actions have run, and **Previous** has not undone them. Such a step doesn't run its actions again, and `buildSteps()` keeps it in the tour whatever its show condition says now, so **Previous** can't go past it and leave its changes behind.
 
-**Putting back.** Right before `setVariable()` sets a variable, it notes in the run's undo log how to put it back. `putBack(step)` undoes the changes of that step and later ones. For each variable only the oldest of those changes counts, so each is set once, and all of them are sent before `putBack()` returns. The engine handles calls in the order they are sent, so a put-back wins over a change it hasn't answered yet. A put-back that fails, or gets no answer within `PUT_BACK_TIMEOUT_MS` (5 seconds), is logged and stays in the log, so the end of the tour tries again. A tour that ends while **Previous** is still undoing something sends that again too.
+**Putting back.** Right before an action changes something, it notes in the run's undo log how to put that back. Each variable has a key of its own there, and all selections together have one. `putBack(step)` undoes the changes of that step and later ones. For each key only the oldest of those changes counts, so each thing is put back once, and all of it is sent before `putBack()` returns. The engine handles calls in the order they are sent, so a put-back wins over a change it hasn't answered yet. A put-back that fails, or gets no answer within `PUT_BACK_TIMEOUT_MS` (5 seconds), is logged and stays in the log, so the end of the tour tries again. A tour that ends while **Previous** is still undoing something sends that again too.
 
 - **Previous** undoes the step being left before it reads the tour again, so show conditions and texts see the old values. If the earlier step has no actions of its own, it still waits for its object to redraw when the step being left has `waitForRedraw`. If something couldn't be put back, the earlier step's actions are run again. **Previous** past the first step, with the keyboard, ends the tour and undoes nothing by itself.
 - **The end of the tour** puts back everything, unless the tour's `whenTourEnds` is `'keep'`. See [The end of a tour](#the-end-of-a-tour).
@@ -303,7 +321,7 @@ A step can change the app before it is shown. Its `actions` are a list, run in o
 - **A preview** has a log of its own, and always puts back when it closes.
 - **The next tour or preview** waits in `runStepActions()` until everything being put back is done, so it doesn't take the last tour's values for the user's own.
 
-How a variable is put back depends on what it held. `getProperties()` always gives the stored definition, not what the user has set since, so `howToPutBack()` reads two other things: `getRawContent()`, which gives a formula as written, and for anything else the layout, which gives its text and number. The layout of a formula would make the engine calculate it, within the action's 5 seconds. The text and the number are copied at once: the Sense client keeps one layout object for a variable, and updates it the next time anyone asks for the layout.
+How a variable is put back depends on what it held. `getProperties()` always gives the stored definition, not what the user has set since, so `readVariable()` reads two other things: `getRawContent()`, which gives a formula as written, and for anything else the layout, which gives its text and number. The layout of a formula would make the engine calculate it, within the action's 5 seconds. The text and the number are copied at once: the Sense client keeps one layout object for a variable, and updates it the next time anyone asks for the layout.
 
 | The variable held | Put back with                   |
 | ----------------- | ------------------------------- |
@@ -311,15 +329,85 @@ How a variable is put back depends on what it held. `getProperties()` always giv
 | A number          | `setDualValue(text, number)`    |
 | Any other text    | `setStringValue(layout's text)` |
 
-**When something goes wrong.** An action that fails is logged and skipped, and so is one with an unknown type or a missing field. An action with no answer after `ACTION_TIMEOUT_MS` (5 seconds) is given up, with the rest of that step's actions, and the step is shown, with what the actions before it changed. Closing the tour, or leaving the sheet, stops the actions not yet run: whether the step is still wanted is checked before each engine call that changes something.
+**When something goes wrong.** An action that fails is logged and skipped, and so is one with an unknown type or a missing field. `context.warn()` logs a problem that doesn't keep the action from being carried out, such as some values the field doesn't have. An action with no answer after `ACTION_TIMEOUT_MS` (5 seconds) is given up, with the rest of that step's actions, and the step is shown, with what the actions before it changed. Closing the tour, or leaving the sheet, stops the actions not yet run: whether the step is still wanted is checked before each engine call that changes something.
 
 **Starting.** While the first step's actions run, nothing is on screen, so `somethingElseOpen()` can't see the tour through driver.js. `startClaim` stands for it meanwhile, so no other tour starts on top. Only the start that made the claim releases it, whether it succeeds, fails or times out. `closeTourForSheet()` cancels it when its sheet is left, `endAutoStartVisit()` when the sheet goes into edit mode, `openPreview()` when a step preview opens, and a claim whose sheet is no longer open blocks nothing. Each of them calls `giveUpStart()`, which also puts back what the start has changed. A first step that is only [published](#tour-state-variables) makes a claim too.
 
 **The app.** The actions use `extensionState.app`, taken once when the tour starts. If it is missing, or isn't the app the tour belongs to, the tour runs without its actions and logs one warning.
 
-To add an action type, add its function to `runners` and its label to `ACTION_TYPE_OPTIONS` in `tour/step-actions.js`, its text to `describeAction()`, its fields to `buildActionRow()` in `ui/tour-editor.js`, and its cleaning to `cleanImportedActions()` in `tour/tour-io.js`. Right before it changes something, it must call `context.note()` with a `key` that says what it changes, a `name` for the log, and a `putBack()` function. The undo log knows nothing about variables, so an action that changes something else needs only its own key and function.
+To add an action type, add its function to `runners`, its fields to `ACTION_FIELDS`, its label to `ACTION_TYPE_OPTIONS` and its text to `describeAction()` in `tour/step-actions.js`, and its hint to `ACTION_HINTS` in `ui/tour-editor.js`. A field that no other type has also needs an input in `buildActionFields()` there. The import keeps any field that holds text. One that is to be cleaned or converted goes into `cleanActionField()` in `tour/tour-io.js`. Right before the action changes something, it must call `context.note()` with a `key` that says what it changes, a `name` for the log, and a `putBack()` function, with no `await` between that and the change. If the engine then refuses the change, the action calls the function that `note()` returned, which takes the note back. An action that changes selections does all of this through `changeSelections()`. The undo log knows nothing about variables or selections, so an action that changes something else needs only its own key and function.
 
-**Sense's Back button.** Each set of a variable adds a step to the engine's Back history, also one that sets the value it already has, and each **Back** brings the value before it back. So after a tour, the first clicks bring the tour's values back one at a time. The layout and `evaluate()` show the value in use. `getRawContent()` doesn't follow **Back**: it keeps giving the last text set.
+**Sense's Back button.** Each set of a variable, each change of selections and each bookmark applied adds a step to the engine's Back history, also one that changes nothing, such as setting the value a variable already has. One that the engine refuses adds none. A put-back adds one for each variable, and for the selections one, plus one for each field and each lock. Each **Back** undoes one of them, so after a tour, the first clicks go through what the tour did. The engine keeps 100 steps. The layout and `evaluate()` show the value in use. `getRawContent()` doesn't follow **Back**: it keeps giving the last text set.
+
+### Selections and bookmarks in step actions
+
+The engine behaviour in this section was measured through the engine API on Qlik engines 12.2759 (Qlik Sense May 2026) and 12.2941 (November 2026), which gave the same answers. What the code relies on was checked again on Qlik Cloud, engine 12.3056, in January 2027, with the same result: selecting, locks, "always one selected value" fields, bookmarks, texts that Qlik can read as something else, and soft patches on a session object. There a call took about 40 ms, and a step with one action about 20 calls one after another.
+
+**Why the selected values are noted, and not a bookmark.** Four ways of putting selections back were compared, each with 22 states before the tour and 7 things a tour can do to them, 154 cases in all:
+
+| Way                                                | Cases with the right values | Drawback                                                                                       |
+| -------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------- |
+| A temporary bookmark                               | —                           | Client-managed Sense doesn't have them                                                         |
+| An ordinary bookmark, created, applied and removed | 143                         | It evaluates a search by expression again, which can give other values. It is saved in the app |
+| The engine's Back, until the count is as before    | 154                         | It also undoes variables, the published state and what the user did. The count stops at 100    |
+| The selected values, noted and selected again      | 154                         | The selections bar shows the values instead of the search that selected them                   |
+
+The last one is used. It leaves nothing in the app, and makes only calls that selecting makes too.
+
+**All selections are one change.** Selecting in one field can change what is selected in another, so every field in every alternate state is noted and put back, under the key `selections`. What the user selects after the tour's first change of them is therefore lost at the end.
+
+**Noting.** `changeSelections()` calls `readSelections()` right before each change:
+
+1. `abortModal(true)` confirms a selection that is open in a chart. Until then every call that selects fails with error 6003.
+2. It reads the selections bar of all states, from one session object and so from one moment, and for each field in it the selected values by element number, with the calls that will select and lock them. A selected value that another selection excludes counts as selected. A calculated field appears in the bar as a formula, and one from a calendar can do so too. `getField()` doesn't know that name, so the field is selected through a list object, which is kept until the session ends.
+3. It reads the bar again. If that differs, also in the values that it shows, or a field gave another number of values than the bar says, the user selected something meanwhile, and all of it is read again, up to `READ_ROUNDS` times in all. The bar names up to six values of a field, and only counts more than that. So one thing isn't noticed: one value instead of another in a field with more than six selected, after that field was read.
+
+The note and the change are then made with no `await` in between. If the selections can't be read, the action is skipped, since nothing could be put back. So it is if more than `MAX_NOTED_VALUES` (100,000) values are selected in a field: reading takes about 0.15 s for each 10,000, and the action has 5 seconds.
+
+**Putting back.** `putSelectionsBack()` makes all its calls in one tick, and reads nothing first:
+
+1. `abortModal(false)` drops a selection that is open in a chart. It was made after the tour's change.
+2. `clearAll(true)` clears all fields, locked ones too, and then the fields with "always one selected value" are selected. They come first because selecting a value that another selection excludes clears that selection, so it could undo what has just been put back. With several of them, this is done once for each: two that exclude each other's values keep `clearAll()` from doing anything, and it doesn't say so.
+3. The other fields are selected, and those that were locked are locked again.
+
+One tick is enough because the engine makes changes of selections in the order they come, also of several fields and states: measured in the Sense client on 2026-05 and 2026-11, in 700 put-backs. So a put-back also wins over a change that hasn't been answered, leaving the sheet doesn't have to wait for it, and nothing a later tour does gets in between.
+
+**Whether it worked** is read afterwards, and only then. The engine answers `false` when it refuses a call, and that is logged. With two or more fields with "always one selected value", the selections bar is compared as well, because of the `clearAll()` that does nothing. Then a `false` counts for nothing by itself. It is also the answer for a field that is still locked, where the comparison tells, and for two such fields that excluded each other before the tour too, although they have their values. So the values of each refused field are read. What is read counts for nothing once a later put-back has been sent. Two cases can't be put back this way, and are logged: two such fields whose present values refuse both old ones, and one such field together with a locked one, if their old values exclude each other. Only a bookmark gets them there.
+
+**Session objects.** What is selected, and which values a field has, can only be read through session objects. In the Sense client one takes about 0.04 s to make on 2026-05 and 0.1 s on 2026-11, much longer than it takes to ask it something, and an action asks two to four things, and one more for each field with a selection. With an object for each question, an action took 0.6 to 1.1 s longer. So `askSessionObject()` keeps two for each app, and gives them another definition each time:
+
+- **With soft patches**, as in `applyPatches(patches, true)`, and `clearSoftPatches()` afterwards. `setProperties()` would light up **Undo** in edit mode. If the engine refuses the patches, each question gets an object of its own, as long as the session lasts.
+- **One question at a time, and not before the engine has answered that the object is empty.** Unlike changes of selections, these calls aren't always made in the order they come. Measured on both engines: of a definition and a read sent together, the read often gave an empty layout, or the one from before. Of an emptying and a definition sent together, the object was sometimes emptied last. So each call waits for the answer to the one before it. Nothing waits for the emptying but the next question for that object.
+- **After a failure, the object is removed**, and the next try gets another one. A layout without the part that belongs to the definition, such as `qSelectionObject`, is a failure too: the engine answers a patch that it can't read as if it had been done. It must never count as "nothing is selected" or as an empty list.
+- **After `TURN_MS` (1 second) without an answer**, the object no longer counts as one of the two, so a call that is never answered can't stop all others. An object that isn't emptied by then is removed.
+- **No layout is kept or returned.** The Sense client has one layout for each object, and changes it when the object is used again. So whoever asks takes out what it needs while it has its turn.
+
+**Error 15.** When something is selected or set, the engine drops other calls it is working on, with error 15. In the measurements it often dropped calls that read, such as `getField()`, `getBookmark()`, a list's layout and `evaluateEx()`, and on 12.2941 also `createSessionObject()`, but never one that changes something: selecting, clearing, locking, applying a bookmark or `abortModal()`. So what is read before a change of selections goes through `withRetries()`, and the change itself is made once.
+
+**What the engine answers** decides what has to be checked first:
+
+| Call                                                                                  | Answer                                                                                                        | What the action does                                                        |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Select a value that isn't there, or with a search that finds nothing or can't be read | `true`, and the field is cleared                                                                              | Looks for the values first, and is skipped if there are none                |
+| Select or clear in a locked field                                                     | `false`                                                                                                       | Takes the note back, and is skipped                                         |
+| Clear a field with "always one selected value", or select several values in it        | `false`                                                                                                       | The same                                                                    |
+| Select the value such a field already has                                             | `false`, unless the value is sent twice                                                                       | Compares with the noted values first, and counts as done                    |
+| Select one value that is the field's only selected one still possible                 | `true`, and the field is cleared, unless the value is sent twice                                              | `selectInstead()` sends it twice                                            |
+| `clearAll()` with locked or "always one selected value" fields                        | No error, and they keep their selections. Two that exclude each other's values keep it from clearing anything | Logs which ones. With two or more of the second kind, it reads what is left |
+| Apply a bookmark over a locked field                                                  | `true`, and the field's selections are replaced                                                               | Logs which ones. Putting back locks them again                              |
+| Apply a bookmark without exactly one value for an "always one selected value" field   | `true`, the field keeps its value, and selections that can't be seen with it are left out                     | Nothing                                                                     |
+
+Taking the note back matters: without it, the end of a tour whose only selection was refused would undo what the user has selected since.
+
+**Finding the field.** A name can be typed with or without brackets. `getField()` in `tour/step-actions.js` asks for the name without them first, and then as it is written, since a field's own name can have brackets too.
+
+**Finding values.** `findValues()` looks for each value by its text, and then by its number if it has one: a plain number such as `2000`, or the result of a formula. It asks a hypercube with a set expression, whatever is selected. Even in quotes, a set modifier reads a text in parentheses, such as `(blank)`, as a group of searches, and one that starts with `=` as an expression. `inSet()` therefore lets any character stand for the first one, and for a `^`, which a search doesn't take as itself. The texts of what it finds are compared afterwards. That finds neither a date by its number nor a text with `$(` in it, so what is still missing is compared with each of the field's values. `findsAnything()` counts what a search finds in the same way, excluded values included: they are selected if the search finds no others. A set modifier knows no quotes, while selecting does: `"New York"` is the same search without them, and `'x*y'` the value with that very text. So `readSearch()` takes them off first. A text in single quotes is then looked up and selected as in _Select values_, since selecting with `'(a|b)'` would select `a` and `b`. When selecting, a bracket at the start is a quote too, and a space at either end doesn't count, so a search with one of those is put in double quotes. In a set modifier the engine also expands `$(` as a variable, which selecting only does in a formula. Any character is counted instead, and the search in a list object then has to find something too. That one can't be used alone: it also finds single words of a text. In a search by expression, the engine uses the current selections, also those in the field itself.
+
+**Bookmarks.** The bookmark's layout lists the variables it holds. Those that `applyBookmark()` would change are noted with the same keys as in `setVariable()`, so a variable that an earlier step set goes back to what it had before that step. The engine leaves a variable alone that holds a formula at the time, or held one when the bookmark was saved. In the layout such an item has `qIsNumeric`, but neither text nor number. That keeps the five formulas of the [tour state variables](#tour-state-variables), but not the state variable itself. `tourState.holdsState()` recognises that one, and `publishAgain()` sets it in the same tick as the bookmark is applied. Chart layout in a bookmark (`qPatches`, `qGroupStates`, `qCyclicGroupStates`) stays after Back, after clearing and after another bookmark, so the tour doesn't try to put it back.
+
+**What was tested.** 300 random combinations of selections and tours, with locks, "always one selected value", two alternate states, calendar, calculated and hidden fields, searches and bookmarks: after the put-back every value of every field was as before. In random tours run with the extension's own code, nothing was wrong either, except in the two cases above. With a pair of "always one selected value" fields in every tour, and bookmarks as a third of the actions, 23 of 488 put-backs left a difference on 12.2759 and 8 of 83 on 12.2941, and each of them was logged.
+
+**What isn't handled.** The values are noted by element number, so if the app is reloaded while a tour is open, the numbers can stand for other values.
 
 ### Tour state variables
 
@@ -340,7 +428,7 @@ With `tourState.publish` on, an Onboard.qs object publishes the running tour in 
 - **At the end** the state goes to idle after everything has been put back, also for a tour that keeps its changes.
 - **Only the one that published last can do that.** `openTourState()` gives each tour and preview an owner of its own, so the late end of an old one never clears what a newer one has published.
 - **If the variables aren't there yet,** the tour waits for them once, for up to `READY_TIMEOUT_MS` (5 seconds). The engine finishes a chart it is calculating before it creates them. After that the tour goes on, and what it shows by then is published when they come.
-- **If the engine drops a call,** it is made again: at once, and then after 50, 100 and 200 ms (`RETRY_PAUSES_MS`). A selection, or a variable being set, often makes the engine drop a session variable it is creating. Before each new try the variable is looked up, as another tab can have created it meanwhile. An answer that another try won't change, such as no access, isn't asked for again.
+- **If the engine drops a call,** it is made again: at once, and then after 50, 100 and 200 ms (`RETRY_PAUSES_MS` in `tour/engine-calls.js`). A selection, or a variable being set, often makes the engine drop a session variable it is creating. Before each new try the variable is looked up, as another tab can have created it meanwhile. An answer that another try won't change, such as no access, isn't asked for again.
 - **If they still can't be created,** the tour runs as if the setting were off, and the next tour, preview or load of an object tries again. A warning is logged the first time only. Only a name that the app uses itself is final until the page is loaded again.
 
 To find out whether the state is idle, read the state variable's layout. `getProperties()` and `getRawContent()` don't follow **Back**. For that reason too it is only ever set with `setStringValue()`: `setProperties()` does nothing when the definition is the one it already has.
@@ -587,7 +675,7 @@ The file is downloaded as `onboard-qs-tours.json` via a temporary `<a>` element.
 - Each tour must have a `tourName` (string) and `tourId` (string)
 - Each tour must have a `steps` array
 
-An import file can hold anything, so `sanitizeImportData()` then cleans its texts. In a step's `actions` it drops what isn't an object, removes HTML from variable names, and turns numbers and expression objects into text. An action of an unknown type is kept as it is, for a later version, and skipped by the tour. Formulas and values keep every character: they go to the engine, and are never shown as HTML. The tour's `whenTourEnds` is kept as it is too, and any value other than `'keep'` puts the changes back.
+An import file can hold anything, so `sanitizeImportData()` then cleans its texts. In a step's `actions` it drops what isn't an object. Of the fields that belong to an action's type, it removes those that hold something they can't, turns numbers and expression objects in `value` into text, and removes HTML from a bookmark's name. An action of an unknown type is kept as it is, for a later version, and skipped by the tour. Variable names, field names, values and searches keep every character: they have to match what the app has, and are never shown as HTML. A bookmark's ID is kept too, although it belongs to the app the tour came from. If the app doesn't have it, the tour skips the action. The tour's `whenTourEnds` is kept as it is too, and any value other than `'keep'` puts the changes back.
 
 After validation, the tour editor shows an **import dialog** where the user selects a merge mode and optionally toggles **Import theme settings**.
 
